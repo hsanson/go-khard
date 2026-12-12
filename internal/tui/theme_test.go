@@ -108,7 +108,9 @@ func TestTemplateRendersCompletePalette(t *testing.T) {
 		t.Fatalf("rendered template is not a complete palette: %v", err)
 	}
 	theme := stylesFromOmarchyPalette(palette)
-	if styleBorderForeground(theme.styles.FocusedPanel) != "#6789ab" ||
+	if styleBorderForeground(theme.styles.FocusedPanel) != "#123456" ||
+		styleBorderForeground(theme.styles.MainPanel) != "#345678" ||
+		styleBorderForeground(theme.styles.Overlay) != "#6789ab" ||
 		styleForeground(theme.styles.PanelTitle) != "#123456" ||
 		styleForeground(theme.styles.SelectedRow) != "#56789a" ||
 		styleBackground(theme.styles.SelectedRow) != "#234567" ||
@@ -200,7 +202,9 @@ func TestWorkspaceStylesMatchGoKhalStates(t *testing.T) {
 		want  string
 	}{
 		{"themed inactive", theme.styles.MainPanel, "#304860"},
-		{"themed focused", theme.styles.FocusedPanel, "#f2fcff"},
+		{"themed focused", theme.styles.FocusedPanel, "#123456"},
+		{"themed overlay", theme.styles.Overlay, "#f2fcff"},
+		{"themed form", theme.formTheme.Focused.Base, "#f2fcff"},
 		{"fallback inactive", DefaultStyles().MainPanel, "240"},
 		{"fallback focused", DefaultStyles().FocusedPanel, "117"},
 	} {
