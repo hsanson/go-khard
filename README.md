@@ -131,6 +131,46 @@ generates it:
 omarchy theme refresh
 ```
 
+## Contacts Management
+
+### Copy
+
+1. Select one or more contacts using "space" key.
+1. Press `c` or click `Copy` button.
+1. Choose a writable destination addressbook, select `Apply`, then `Confirm`.
+1. Copies are created in the destination; the originals remain.
+
+Addressbooks with `readonly` set won't appear as destination. Copying a contact to
+the same addressbook it already belongs to creates a new contact with same
+information but different UID. This is useful to create multiple contacts with
+very similar data.
+
+### Move
+
+1. Select one or more contacts using "space" key.
+1. Press `m` or click `Move` button.
+1. Choose a writable destination addressbook, select `Apply`, then `Confirm`.
+1. Contacts from other addressbooks move there; contacts already there remain unchanged.
+
+If any of the selected contacts belongs to a read only addressbook, then the "move"
+action is disabled. It is not possible to move a contact from a read only
+addressbook.
+
+### Merge
+
+1. Select two or more contacts using "space" key.
+1. Press `M` or click `Merge` button.
+1. If the selected contacts come from more than one addressbook, choose a writable
+   destination and select `Apply`. Otherwise, their shared addressbook is used.
+1. Choose a value for each conflicting scalar field. Distinct list values,
+   such as phone numbers, are combined.
+1. Review the merged contact in the editor and select `Save`. This creates
+   the new contact and removes the originals.
+
+If any of the selected contacts belongs to a read only addressbook, then the "merge"
+action is disabled. It is not possible to merge a contact from a read only
+addressbook.
+
 ## Neomutt Integration
 
 Either invocation can be used as a neomutt `query_command`:
