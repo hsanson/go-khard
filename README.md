@@ -1,9 +1,8 @@
 # go-khard
 
 `go-khard` is a keyboard-driven terminal address book for vdirsyncer vCard
-collections. It uses the same dependencies and configuration file as
-[`go-khal`](https://github.com/hsanson/go-khal), so calendars and address books
-can be configured once.
+collections. It shares collection definitions with
+[`go-khal`](https://github.com/hsanson/go-khal).
 
 > [!WARNING]
 > go-khard is beta software. Use it at your own risk: contact editing, moving,
@@ -24,14 +23,14 @@ Download the archive for your platform from the
 [GitHub releases page](https://github.com/hsanson/go-khard/releases).
 
 Release artifacts are named by version, operating system, and architecture. For
-example: `go-khard_v0.4.0_linux_amd64.tar.gz`,
-`go-khard_v0.4.0_darwin_arm64.tar.gz`, and
-`go-khard_v0.4.0_windows_amd64.zip`.
+example: `go-khard_v0.5.0_linux_amd64.tar.gz`,
+`go-khard_v0.5.0_darwin_arm64.tar.gz`, and
+`go-khard_v0.5.0_windows_amd64.zip`.
 
 Linux x86-64 example:
 
 ```sh
-export VERSION=0.4.0
+export VERSION=0.5.0
 curl -LO https://github.com/hsanson/go-khard/releases/download/v${VERSION}/go-khard_v${VERSION}_linux_amd64.tar.gz
 curl -LO https://github.com/hsanson/go-khard/releases/download/v${VERSION}/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
@@ -65,18 +64,53 @@ go-khard version
 
 ## Configuration
 
-Simplest way to configure go-khard is by installing and configuring go-khal
-since go-khard uses the same configuration file.
+`go-khard` creates `${XDG_CONFIG_HOME:-$HOME/.config}/go-khard/config.toml`
+when a command needs configuration. The app file controls editor choices:
 
-```sh
-go-khal config from-vdirsyncer
-go-khard
+```toml
+[contact_types]
+phone = ["satellite"]
+email = ["school"]
+address = ["vacation"]
 ```
 
-`go-khard` reads `${XDG_CONFIG_HOME:-$HOME/.config}/khal/config`. Khal calendar
-sections with `type = birthdays` are editable addressbooks; other calendar
-types are ignored. Use `--config PATH` to read a specific khal or JSON file.
-go-khard never modifies configuration.
+## Collections Configuration
+
+go-khard reads addressbooks configuration from
+`${XDG_CONFIG_HOME:-$HOME/.config}/go-khal/calendars.toml`. A missing file
+means no addressbooks collections. Each path must be absolute and unique:
+
+```toml
+[[calendars]]
+path = "/home/me/.local/share/vdirsyncer/contacts"
+type = "contacts"
+name = "Personal"
+readonly = false
+
+[[calendars]]
+path = "/home/me/.local/share/vdirsyncer/mixed"
+type = ["contacts", "events", "tasks"]
+```
+
+Only collections of type `contacts` are read by go-khard. Read-only collections can
+be viewed and copied to writable collections, but not edited, moved, merged, or
+deleted.
+
+Copy, move, and merge destinations list only writable contact collections.
+Duplicate names include a short path suffix; full paths are hidden.
+
+### Vdirsyncer Import
+
+The easiest way to create `calendars.toml` configuration is to import the
+calendars from vdirsyncer configuration:
+
+```sh
+go-khard config from-vdirsyncer [path-to-vdirsyncer-config]
+```
+
+The command preserves existing collection settings for known paths.
+Use `--config PATH` and `--calendars PATH` to set different configuration
+destination paths. `go-khard config list-addressbooks` lists contact collections.
 
 ### Theme
 
