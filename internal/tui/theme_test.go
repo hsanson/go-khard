@@ -1,11 +1,121 @@
 package tui
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
 )
+
+func TestTemplateInstallationPreservesUserFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "themed", "go-khard.toml.tpl")
+	if err := installThemeTemplate(path); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, themeTemplate) {
+		t.Fatalf("installed template = %q, %v", data, err)
+	}
+	if err := os.WriteFile(path, []byte(managedTemplatePrefix+"1\nold\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := installThemeTemplate(path); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, themeTemplate) {
+		t.Fatalf("updated template = %q, %v", data, err)
+	}
+	if err := os.WriteFile(path, []byte("personal template\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := installThemeTemplate(path); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "personal template\n" {
+		t.Fatalf("personal template changed: %q, %v", data, err)
+	}
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(target, []byte("untouched"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := installThemeTemplate(path); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "untouched" {
+		t.Fatalf("symlink target changed: %q, %v", data, err)
+	}
+}
+
+func TestPersonalThemePrecedenceAndInvalidStartup(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	generated := filepath.Join(home, ".local", "state", "omarchy", "current", "theme", "go-khard.toml")
+	if err := os.MkdirAll(filepath.Dir(generated), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(generated, []byte(testOmarchyPalette("#654321")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".config", "go-khard", "theme.toml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(testOmarchyPalette("#aabbcc")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := &model{}
+	if err := m.initTheme(); err != nil {
+		t.Fatal(err)
+	}
+	if m.themeMonitor != nil || styleForeground(m.styles.Accent) != "#aabbcc" {
+		t.Fatal("personal theme did not take precedence and disable generated-file watching")
+	}
+	if err := os.WriteFile(path, []byte("accent = \"invalid\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&model{}).initTheme(); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("invalid personal theme error = %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&model{}).initTheme(); err != nil {
+		t.Fatalf("missing personal theme should use generated/default: %v", err)
+	}
+}
+
+func TestTemplateRendersCompletePalette(t *testing.T) {
+	rendered := strings.NewReplacer(
+		"{{ accent }}", "#123456", "{{ selection }}", "#234567",
+		"{{ muted }}", "#345678", "{{ background }}", "#456789",
+		"{{ foreground }}", "#56789a", "{{ color8 }}", "#6789ab",
+		"{{ color1 }}", "#789abc", "{{ color2 }}", "#89abcd",
+		"{{ color3 }}", "#9abcde", "{{ color4 }}", "#abcdef",
+		"{{ color5 }}", "#bcdef0", "{{ color6 }}", "#cdef01",
+		"{{ dark_background }}", "#def012",
+	).Replace(string(themeTemplate))
+	palette, err := parseOmarchyPalette([]byte(rendered))
+	if err != nil {
+		t.Fatalf("rendered template is not a complete palette: %v", err)
+	}
+	theme := stylesFromOmarchyPalette(palette)
+	if styleBorderForeground(theme.styles.FocusedPanel) != "#6789ab" ||
+		styleForeground(theme.styles.PanelTitle) != "#123456" ||
+		styleForeground(theme.styles.SelectedRow) != "#56789a" ||
+		styleBackground(theme.styles.SelectedRow) != "#234567" ||
+		styleForeground(theme.formTheme.Help.ShortKey) != "#123456" {
+		t.Fatal("rendered template did not map Yazi colors to workspace and form roles")
+	}
+}
 
 func TestParseOmarchyPalette(t *testing.T) {
 	palette, err := parseOmarchyPalette([]byte(testOmarchyPalette("#123456")))

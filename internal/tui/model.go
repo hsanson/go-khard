@@ -3,6 +3,8 @@ package tui
 import (
 	"fmt"
 	"net/mail"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -127,7 +129,9 @@ func Run(store *contact.Store, cfg *config.Config) error {
 	in.Prompt = "/ "
 	in.Placeholder = "name, email, or phone"
 	m := &model{store: store, cfg: cfg, contacts: contacts, selected: map[string]bool{}, search: in, books: cfg.Addressbooks(), conflictChoice: map[string]string{}, mouse: &mouseState{}}
-	m.initTheme()
+	if err := m.initTheme(); err != nil {
+		return err
+	}
 	defer m.themeMonitor.close()
 	m.filter()
 	_, err = tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
@@ -158,7 +162,9 @@ func RunAddEmail(store *contact.Store, cfg *config.Config, sender *mail.Address)
 		emailMatches: contact.SimilarContacts(contacts, sender.Name, sender.Address),
 		mouse:        &mouseState{},
 	}
-	m.initTheme()
+	if err := m.initTheme(); err != nil {
+		return err
+	}
 	defer m.themeMonitor.close()
 	if len(m.emailMatches) == 0 {
 		m.startForm(&m.emailSender, nil)
@@ -170,10 +176,23 @@ func RunAddEmail(store *contact.Store, cfg *config.Config, sender *mail.Address)
 	return err
 }
 
-func (m *model) initTheme() {
-	var theme themeStyles
-	m.themeMonitor, theme = newThemeMonitor()
+func (m *model) initTheme() error {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	if err := installThemeTemplate(filepath.Join(configDir, "omarchy", "themed", "go-khard.toml.tpl")); err != nil {
+		return fmt.Errorf("install go-khard theme template: %w", err)
+	}
+	theme, selected, err := personalTheme(filepath.Join(configDir, "go-khard", "theme.toml"))
+	if err != nil {
+		return err
+	}
+	if !selected {
+		m.themeMonitor, theme = newThemeMonitor()
+	}
 	m.applyTheme(theme)
+	return nil
 }
 
 func (m *model) applyTheme(theme themeStyles) {

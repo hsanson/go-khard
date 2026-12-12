@@ -4,15 +4,87 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/huh"
 	"github.com/charmbracelet/lipgloss"
 )
+
+//go:embed go-khard.toml.tpl
+var themeTemplate []byte
+
+const managedTemplatePrefix = "# go-khard managed theme template v"
+
+func installThemeTemplate(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, os.ErrExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		_, err = file.Write(themeTemplate)
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	old, err := os.ReadFile(path)
+	if err != nil || !bytes.HasPrefix(old, []byte(managedTemplatePrefix)) || bytes.Equal(old, themeTemplate) {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".go-khard-theme-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if err = file.Chmod(info.Mode().Perm()); err == nil {
+		_, err = file.Write(themeTemplate)
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	current, err := os.Lstat(path)
+	if err != nil || !current.Mode().IsRegular() || !os.SameFile(info, current) {
+		return nil
+	}
+	return os.Rename(file.Name(), path)
+}
+
+func personalTheme(path string) (themeStyles, bool, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return themeStyles{}, false, nil
+	}
+	if err != nil {
+		return themeStyles{}, false, fmt.Errorf("read personal theme %s: %w", path, err)
+	}
+	palette, err := parseOmarchyPalette(data)
+	if err != nil {
+		return themeStyles{}, false, fmt.Errorf("invalid personal theme %s: %w", path, err)
+	}
+	return stylesFromOmarchyPalette(palette), true, nil
+}
 
 type themeLoadStatus uint8
 
@@ -156,14 +228,14 @@ func stylesFromOmarchyPalette(p omarchyPalette) themeStyles {
 		Container:       lipgloss.NewStyle().Foreground(color("foreground")).Padding(1, 1),
 		MainPanel:       lipgloss.NewStyle().Foreground(color("foreground")).Border(lipgloss.RoundedBorder()).BorderForeground(color("muted")).Padding(0, 1),
 		FocusedPanel:    lipgloss.NewStyle().Foreground(color("foreground")).Border(lipgloss.RoundedBorder()).BorderForeground(color("active_border_color")).Padding(0, 1),
-		PanelTitle:      lipgloss.NewStyle().Bold(true).Foreground(color("bright_magenta")),
+		PanelTitle:      lipgloss.NewStyle().Bold(true).Foreground(color("accent")),
 		Accent:          lipgloss.NewStyle().Foreground(color("accent")).Bold(true),
 		Subtle:          lipgloss.NewStyle().Foreground(color("muted")),
 		Error:           lipgloss.NewStyle().Foreground(color("red")).Bold(true),
 		Success:         lipgloss.NewStyle().Foreground(color("green")).Bold(true),
 		Value:           lipgloss.NewStyle().Foreground(color("light_foreground")),
 		Disabled:        lipgloss.NewStyle().Foreground(color("dark_foreground")),
-		SelectedRow:     lipgloss.NewStyle().Background(color("selection")).Foreground(color("bright_foreground")).Bold(true),
+		SelectedRow:     lipgloss.NewStyle().Background(color("selection")).Foreground(color("foreground")).Bold(true),
 		Focus:           lipgloss.NewStyle().Background(color("accent")).Foreground(color("darker_background")).Bold(true),
 		Overlay:         lipgloss.NewStyle().Foreground(color("foreground")).Border(lipgloss.RoundedBorder()).BorderForeground(color("active_border_color")).Padding(1, 2),
 		HelpOverlay:     lipgloss.NewStyle().Foreground(color("foreground")).Border(lipgloss.RoundedBorder()).BorderForeground(color("active_border_color")).Padding(1, 2),
@@ -184,7 +256,7 @@ func formThemeFromOmarchyPalette(p omarchyPalette) *huh.Theme {
 	theme.Focused.Base = theme.Focused.Base.BorderForeground(color("active_border_color"))
 	theme.Focused.Card = theme.Focused.Base
 	theme.Focused.Title = theme.Focused.Title.Foreground(color("accent")).Bold(true)
-	theme.Focused.NoteTitle = theme.Focused.NoteTitle.Foreground(color("bright_magenta")).Bold(true)
+	theme.Focused.NoteTitle = theme.Focused.NoteTitle.Foreground(color("accent")).Bold(true)
 	theme.Focused.Description = theme.Focused.Description.Foreground(color("muted"))
 	theme.Focused.ErrorIndicator = theme.Focused.ErrorIndicator.Foreground(color("red"))
 	theme.Focused.ErrorMessage = theme.Focused.ErrorMessage.Foreground(color("red"))
@@ -218,5 +290,12 @@ func formThemeFromOmarchyPalette(p omarchyPalette) *huh.Theme {
 	theme.Group.Base = theme.Group.Base.Foreground(color("foreground"))
 	theme.Group.Title = theme.Focused.Title
 	theme.Group.Description = theme.Focused.Description
+	theme.Help.ShortKey = theme.Help.ShortKey.Foreground(color("accent"))
+	theme.Help.ShortDesc = theme.Help.ShortDesc.Foreground(color("muted"))
+	theme.Help.FullKey = theme.Help.FullKey.Foreground(color("accent"))
+	theme.Help.FullDesc = theme.Help.FullDesc.Foreground(color("muted"))
+	theme.Help.FullSeparator = theme.Help.FullSeparator.Foreground(color("active_border_color"))
+	theme.Help.ShortSeparator = theme.Help.ShortSeparator.Foreground(color("active_border_color"))
+	theme.Help.Ellipsis = theme.Help.Ellipsis.Foreground(color("muted"))
 	return theme
 }

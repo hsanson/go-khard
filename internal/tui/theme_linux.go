@@ -53,7 +53,7 @@ func newThemeMonitorAt(stateDir string) (*themeMonitor, themeStyles) {
 	monitor := &themeMonitor{
 		stateDir:   stateDir,
 		themeDir:   filepath.Join(stateDir, "theme"),
-		colorsPath: filepath.Join(stateDir, "theme", "colors.toml"),
+		colorsPath: filepath.Join(stateDir, "theme", "go-khard.toml"),
 		themeName:  filepath.Join(stateDir, "theme.name"),
 		done:       make(chan struct{}),
 		fd:         -1,

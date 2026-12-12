@@ -12,7 +12,7 @@ import (
 func TestThemeMonitorReloadsAndRecovers(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "current")
 	themeDir := filepath.Join(stateDir, "theme")
-	colorsPath := filepath.Join(themeDir, "colors.toml")
+	colorsPath := filepath.Join(themeDir, "go-khard.toml")
 	if err := os.MkdirAll(themeDir, 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -80,13 +80,21 @@ a future release.
 
 ### Omarchy themes
 
-On Linux, the `go-khard` and `go-khard add-email` TUIs automatically use the
-active Omarchy palette from
-`~/.local/state/omarchy/current/theme/colors.toml`. Theme changes are applied
-while the TUI is running. Application surfaces keep the terminal's default
-background. A missing or invalid startup palette uses the built-in styles; an
-invalid runtime update keeps the last valid palette until it is repaired. Other
-platforms always use the built-in styles.
+At TUI startup, go-khard installs its versioned template at
+`~/.config/omarchy/themed/go-khard.toml.tpl` if absent, or updates an older
+managed copy. It never replaces an unmarked file or symlink. Omarchy renders
+the template to `~/.local/state/omarchy/current/theme/go-khard.toml` on the
+**next** theme set or refresh; starting go-khard does not refresh the theme.
+The rendered theme updates a running TUI when it changes. Until then, a
+missing or invalid generated theme uses the built-in colors, and invalid live
+updates leave the last valid colors in place. Pane backgrounds remain the
+terminal's.
+
+For a personal complete palette, copy a newly rendered `go-khard.toml` to
+`~/.config/go-khard/theme.toml` and edit it. A personal theme takes precedence
+at startup and is not watched: restart to see edits. Invalid personal themes
+stop startup with an error; omitted colors do not inherit defaults. Other
+platforms use built-in colors unless a personal theme is configured.
 
 The main workspace keeps contact names in the left pane and the selected
 contact's read-only details in the right pane. Details include the address book
