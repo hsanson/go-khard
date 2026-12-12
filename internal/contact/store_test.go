@@ -37,6 +37,45 @@ func TestSaveLoadAndDelete(t *testing.T) {
 		t.Fatalf("contact still exists: %v", err)
 	}
 }
+func TestReadonlyAndTypeRestrictionsPreserveContacts(t *testing.T) {
+	dir := t.TempDir()
+	readonly := config.Source{Path: filepath.Join(dir, "readonly"), Types: []string{"contacts"}, Readonly: true}
+	events := config.Source{Path: filepath.Join(dir, "events"), Types: []string{"events"}}
+	writable := config.Source{Path: filepath.Join(dir, "writable"), Types: []string{"contacts"}}
+	store := NewStore(&config.Config{Sources: []config.Source{readonly, events, writable}})
+	card := make(vcard.Card)
+	card.SetValue(vcard.FieldFormattedName, "Ada")
+	card.AddValue("X-CUSTOM", "preserved")
+	for _, book := range []config.Source{readonly, events} {
+		if _, err := store.Save(card, book, ""); err == nil {
+			t.Fatalf("saved into restricted %s", book.Path)
+		}
+		if _, err := os.Stat(book.Path); !os.IsNotExist(err) {
+			t.Fatalf("created restricted folder: %v", err)
+		}
+	}
+	path, err := store.Save(card, writable, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(Contact{Path: path, Book: readonly}); err == nil {
+		t.Fatal("deleted read-only contact")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("lost writable contact: %v", err)
+	}
+	loaded, err := store.Load()
+	if err != nil || len(loaded) != 1 || loaded[0].Card.Value("X-CUSTOM") != "preserved" {
+		t.Fatalf("round trip = %#v, %v", loaded, err)
+	}
+	if _, err := store.Save(Clone(loaded[0].Card), writable, path); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = store.Load()
+	if err != nil || len(loaded) != 1 || loaded[0].Card.Value("X-CUSTOM") != "preserved" {
+		t.Fatalf("edited round trip = %#v, %v", loaded, err)
+	}
+}
 
 func TestMergeListsAndConflicts(t *testing.T) {
 	a, b := make(vcard.Card), make(vcard.Card)

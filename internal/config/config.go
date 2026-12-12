@@ -2,142 +2,245 @@ package config
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/BurntSushi/toml"
 )
 
-// Source and Config deliberately match go-khal's configuration schema.
+// Source is a collection shared with go-khal. Type is the contact-facing
+// classification; Types retains all collection capabilities for serialization.
 type Source struct {
-	Path        string `json:"path"`
-	Type        string `json:"type"`
-	DisplayName string `json:"display_name,omitempty"`
-	Color       string `json:"color,omitempty"`
-	Email       string `json:"email,omitempty"`
-	Hidden      bool   `json:"hidden,omitempty"`
+	Path         string
+	Type         string
+	Types        []string
+	DisplayName  string
+	MetadataName string
+	Color        string
+	Readonly     bool
+	Addresses    []string
+}
+
+func (s Source) HasType(kind string) bool {
+	for _, value := range s.Types {
+		if value == kind {
+			return true
+		}
+	}
+	return kind == "contacts" && s.Type == "addressbook"
 }
 
 type Config struct {
-	Sources                   []Source     `json:"sources"`
-	DefaultView               string       `json:"default_view,omitempty"`
-	WeekStartsOn              string       `json:"week_starts_on,omitempty"`
-	TimeFormat                string       `json:"time_format,omitempty"`
-	SidebarWidth              int          `json:"sidebar_width,omitempty"`
-	RecurrenceLookbackMonths  int          `json:"recurrence_lookback_months,omitempty"`
-	RecurrenceLookaheadMonths int          `json:"recurrence_lookahead_months,omitempty"`
-	ContactTypes              ContactTypes `json:"contact_types,omitempty"`
+	Sources      []Source
+	ContactTypes ContactTypes `toml:"contact_types"`
 }
 
 type ContactTypes struct {
-	Phone   []string `json:"phone,omitempty"`
-	Email   []string `json:"email,omitempty"`
-	Address []string `json:"address,omitempty"`
+	Phone   []string `toml:"phone"`
+	Email   []string `toml:"email"`
+	Address []string `toml:"address"`
 }
 
-func DefaultPath() string {
-	configHome := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
-	if configHome == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return filepath.Join("khal", "config")
-		}
-		configHome = filepath.Join(home, ".config")
+func configHome() string {
+	if home := os.Getenv("XDG_CONFIG_HOME"); home != "" {
+		return home
 	}
-	return filepath.Join(configHome, "khal", "config")
-}
-
-func LegacyJSONPath() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return ".go-khal.json"
+		return ".config"
 	}
-	return filepath.Join(home, ".config", "go-khal", "config.json")
+	return filepath.Join(home, ".config")
 }
 
-func Default() *Config {
-	return &Config{DefaultView: "agenda", WeekStartsOn: "monday", TimeFormat: "15:04", SidebarWidth: 30, RecurrenceLookbackMonths: 12, RecurrenceLookaheadMonths: 24}
+func DefaultPath() string   { return filepath.Join(configHome(), "go-khard", "config.toml") }
+func CalendarsPath() string { return filepath.Join(configHome(), "go-khal", "calendars.toml") }
+func DefaultKhalPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(".config", "khal", "config")
+	}
+	return filepath.Join(home, ".config", "khal", "config")
 }
 
-func LoadDefault() (*Config, error) {
-	primary := DefaultPath()
-	cfg, err := Load(primary)
-	if err == nil {
-		return cfg, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
+func Default() *Config { return &Config{} }
 
-	legacy := LegacyJSONPath()
-	cfg, err = Load(legacy)
-	if err == nil {
-		return cfg, nil
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no configuration found at %s or deprecated %s: %w", primary, legacy, os.ErrNotExist)
-	}
-	return nil, fmt.Errorf("load deprecated config %s: %w", legacy, err)
-}
+func LoadDefault() (*Config, error) { return Load(DefaultPath(), CalendarsPath()) }
 
-func Load(path string) (*Config, error) {
+func Load(path string, calendarsPath ...string) (*Config, error) {
+	shared := CalendarsPath()
+	if len(calendarsPath) > 0 {
+		shared = calendarsPath[0]
+	}
 	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if err = os.MkdirAll(filepath.Dir(path), 0o755); err == nil {
+			err = os.WriteFile(path, []byte("# go-khard contact editor settings\n[contact_types]\n"), 0o644)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("create config %s: %w", path, err)
+		}
+		data, err = os.ReadFile(path)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read config %s: %w", path, err)
 	}
-
-	var cfg *Config
-	if strings.EqualFold(filepath.Ext(path), ".json") || bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
-		cfg, err = loadJSON(data)
-	} else {
-		cfg, err = loadKhalConfig(data)
-	}
-	if err != nil {
+	cfg := Default()
+	if _, err := toml.Decode(string(data), cfg); err != nil {
 		return nil, fmt.Errorf("parse config %s: %w", path, err)
 	}
-	return cfg, nil
-}
-
-func loadJSON(data []byte) (*Config, error) {
-	cfg := Default()
-	if err := json.Unmarshal(data, cfg); err != nil {
-		return nil, err
-	}
-	if err := normalize(cfg); err != nil {
+	if err := cfg.LoadCalendars(shared); err != nil {
 		return nil, err
 	}
 	return cfg, nil
 }
 
-func normalize(cfg *Config) error {
-	for i := range cfg.Sources {
-		source := &cfg.Sources[i]
-		source.Path = filepath.Clean(strings.TrimSpace(source.Path))
-		source.Type = strings.ToLower(strings.TrimSpace(source.Type))
-		if !filepath.IsAbs(source.Path) {
-			return fmt.Errorf("source %d path must be absolute: %s", i+1, source.Path)
+type collectionFile struct {
+	Calendars []collection `toml:"calendars"`
+}
+type collection struct {
+	Path      string      `toml:"path"`
+	Type      interface{} `toml:"type"`
+	Name      string      `toml:"name,omitempty"`
+	Color     string      `toml:"color,omitempty"`
+	Readonly  bool        `toml:"readonly,omitempty"`
+	Addresses []string    `toml:"addresses,omitempty"`
+}
+
+func (c *Config) LoadCalendars(path string) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		c.Sources = nil
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read calendars %s: %w", path, err)
+	}
+	var file collectionFile
+	if _, err := toml.Decode(string(data), &file); err != nil {
+		return fmt.Errorf("parse calendars %s: %w", path, err)
+	}
+	c.Sources = nil
+	seen := make(map[string]bool)
+	for i, item := range file.Calendars {
+		types, err := collectionTypes(item.Type)
+		if err != nil {
+			return fmt.Errorf("calendar %d: %w", i+1, err)
 		}
-		if source.Type != "calendar" && source.Type != "addressbook" {
-			return fmt.Errorf("source %d type must be calendar or addressbook", i+1)
+		if item.Path == "" || !filepath.IsAbs(item.Path) {
+			return fmt.Errorf("calendar %d: path must be absolute", i+1)
 		}
+		clean := filepath.Clean(item.Path)
+		if seen[clean] {
+			return fmt.Errorf("calendar %d: duplicate path %s", i+1, clean)
+		}
+		seen[clean] = true
+		source := Source{Path: clean, Types: types, DisplayName: item.Name, Color: item.Color, Readonly: item.Readonly, Addresses: item.Addresses}
+		if source.DisplayName == "" && source.HasType("contacts") {
+			for _, file := range []string{"displayname", ".displayname"} {
+				data, err := os.ReadFile(filepath.Join(source.Path, file))
+				if err == nil && strings.TrimSpace(string(data)) != "" {
+					source.MetadataName = strings.TrimSpace(string(data))
+					break
+				}
+			}
+		}
+		if source.HasType("contacts") {
+			source.Type = "addressbook"
+		}
+		c.Sources = append(c.Sources, source)
 	}
 	return nil
+}
+
+func collectionTypes(value interface{}) ([]string, error) {
+	var types []string
+	switch v := value.(type) {
+	case string:
+		types = []string{v}
+	case []string:
+		types = v
+	case []interface{}:
+		for _, item := range v {
+			text, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("type entries must be strings")
+			}
+			types = append(types, text)
+		}
+	default:
+		return nil, fmt.Errorf("type must be a string or array")
+	}
+	if len(types) == 0 {
+		return nil, fmt.Errorf("type cannot be empty")
+	}
+	seen := map[string]bool{}
+	for _, kind := range types {
+		if kind != "contacts" && kind != "events" && kind != "tasks" {
+			return nil, fmt.Errorf("invalid type %q", kind)
+		}
+		if seen[kind] {
+			return nil, fmt.Errorf("duplicate type %q", kind)
+		}
+		seen[kind] = true
+	}
+	return types, nil
+}
+
+func SaveCalendars(path string, sources []Source) error {
+	file := collectionFile{}
+	seen := map[string]bool{}
+	for i, source := range sources {
+		if source.Path == "" || !filepath.IsAbs(source.Path) || seen[filepath.Clean(source.Path)] {
+			return fmt.Errorf("calendar %d: path must be unique and absolute", i+1)
+		}
+		seen[filepath.Clean(source.Path)] = true
+		types := source.Types
+		if len(types) == 0 && source.Type == "addressbook" {
+			types = []string{"contacts"}
+		}
+		if _, err := collectionTypes(typeValue(types)); err != nil {
+			return fmt.Errorf("calendar %d: %w", i+1, err)
+		}
+		file.Calendars = append(file.Calendars, collection{
+			Path: filepath.Clean(source.Path), Type: typeValue(types), Name: source.DisplayName,
+			Color: source.Color, Readonly: source.Readonly, Addresses: source.Addresses,
+		})
+	}
+	var out bytes.Buffer
+	if err := toml.NewEncoder(&out).Encode(file); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, out.Bytes(), 0o644)
+}
+
+func typeValue(types []string) interface{} {
+	if len(types) == 1 {
+		return types[0]
+	}
+	return types
 }
 
 func (s Source) Name() string {
 	if s.DisplayName != "" {
 		return s.DisplayName
 	}
+	if s.MetadataName != "" {
+		return s.MetadataName
+	}
 	return filepath.Base(s.Path)
 }
 
 func (c *Config) Addressbooks() []Source {
 	var out []Source
-	for _, s := range c.Sources {
-		if s.Type == "addressbook" && !s.Hidden {
-			out = append(out, s)
+	for _, source := range c.Sources {
+		if source.HasType("contacts") {
+			out = append(out, source)
 		}
 	}
 	return out

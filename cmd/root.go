@@ -18,8 +18,8 @@ import (
 )
 
 var (
-	cfgPath string
-	version = "devel"
+	cfgPath, calendarsPath, khalPath string
+	version                          = "devel"
 )
 
 var rootCmd = &cobra.Command{
@@ -40,18 +40,34 @@ var rootCmd = &cobra.Command{
 }
 
 func init() {
-	rootCmd.PersistentFlags().StringVar(&cfgPath, "config", config.DefaultPath(), "shared go-khal/go-khard config file")
+	rootCmd.PersistentFlags().StringVar(&cfgPath, "config", "", "go-khard app TOML config (default: XDG_CONFIG_HOME/go-khard/config.toml)")
+	rootCmd.PersistentFlags().StringVar(&calendarsPath, "calendars", "", "shared collections TOML (default: XDG_CONFIG_HOME/go-khal/calendars.toml)")
+	rootCmd.PersistentFlags().StringVar(&khalPath, "khal-config", "", "khal compatibility output (default: ~/.config/khal/config)")
 	rootCmd.AddCommand(newVersionCommand())
 	rootCmd.AddCommand(newConfigCommand())
 	rootCmd.AddCommand(newQueryCommand())
 	rootCmd.AddCommand(newAddEmailCommand())
 }
-func loadConfig(cmd *cobra.Command) (*config.Config, error) {
-	flag := cmd.Flags().Lookup("config")
-	if flag != nil && flag.Changed {
-		return config.Load(cfgPath)
+func appConfigPath() string {
+	if cfgPath != "" {
+		return cfgPath
 	}
-	return config.LoadDefault()
+	return config.DefaultPath()
+}
+func sharedCalendarsPath() string {
+	if calendarsPath != "" {
+		return calendarsPath
+	}
+	return config.CalendarsPath()
+}
+func compatibilityPath() string {
+	if khalPath != "" {
+		return khalPath
+	}
+	return config.DefaultKhalPath()
+}
+func loadConfig(cmd *cobra.Command) (*config.Config, error) {
+	return config.Load(appConfigPath(), sharedCalendarsPath())
 }
 
 func Execute() {

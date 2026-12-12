@@ -139,25 +139,47 @@ func (m *model) moveWorkspaceFocus() {
 	}
 }
 
-func (m *model) canCopy() bool {
-	return m.selectedCount() > 0 && len(m.books) > 0
+func (m *model) writableBooks() []int {
+	var out []int
+	for i, book := range m.books {
+		if !book.Readonly && book.HasType("contacts") {
+			out = append(out, i)
+		}
+	}
+	return out
 }
-
+func (m *model) canCopy() bool {
+	return m.selectedCount() > 0 && len(m.writableBooks()) > 0
+}
 func (m *model) canMove() bool {
-	if m.selectedCount() == 0 {
+	if m.selectedCount() == 0 || len(m.writableBooks()) == 0 {
 		return false
 	}
 	for _, selected := range m.selectedTargets() {
-		for _, book := range m.books {
-			if book.Path != selected.Book.Path {
+		if selected.Book.Readonly {
+			return false
+		}
+	}
+	for _, selected := range m.selectedTargets() {
+		for _, index := range m.writableBooks() {
+			if m.books[index].Path != selected.Book.Path {
 				return true
 			}
 		}
 	}
 	return false
 }
-
-func (m *model) canMerge() bool { return m.selectedCount() > 1 }
+func (m *model) canMerge() bool {
+	if m.selectedCount() < 2 || len(m.writableBooks()) == 0 {
+		return false
+	}
+	for _, selected := range m.selectedTargets() {
+		if selected.Book.Readonly {
+			return false
+		}
+	}
+	return true
+}
 
 func (m *model) workspaceView(mainHeight int) string {
 	width := m.width

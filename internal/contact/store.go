@@ -306,7 +306,25 @@ func (s *Store) Load() ([]Contact, error) {
 	return out, nil
 }
 
+func (s *Store) writableBook(book config.Source) error {
+	for _, source := range s.Config.Sources {
+		if source.Path == book.Path && source.HasType("contacts") {
+			if source.Readonly {
+				return fmt.Errorf("addressbook %s is read-only", source.Name())
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("addressbook %s does not support contacts", book.Path)
+}
+
 func (s *Store) Save(card vcard.Card, book config.Source, existing string) (string, error) {
+	if err := s.writableBook(book); err != nil {
+		return "", err
+	}
+	if existing != "" && filepath.Clean(filepath.Dir(existing)) != filepath.Clean(book.Path) {
+		return "", fmt.Errorf("existing contact is outside addressbook %s", book.Path)
+	}
 	if err := os.MkdirAll(book.Path, 0o755); err != nil {
 		return "", err
 	}
@@ -342,7 +360,15 @@ func (s *Store) Save(card vcard.Card, book config.Source, existing string) (stri
 	return path, nil
 }
 
-func (s *Store) Delete(c Contact) error { return os.Remove(c.Path) }
+func (s *Store) Delete(c Contact) error {
+	if err := s.writableBook(c.Book); err != nil {
+		return err
+	}
+	if filepath.Clean(filepath.Dir(c.Path)) != filepath.Clean(c.Book.Path) {
+		return fmt.Errorf("contact is outside addressbook %s", c.Book.Path)
+	}
+	return os.Remove(c.Path)
+}
 
 func Clone(card vcard.Card) vcard.Card {
 	out := make(vcard.Card, len(card))

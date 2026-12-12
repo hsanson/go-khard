@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"github.com/hsanson/go-khard/internal/config"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -50,5 +52,31 @@ func TestVersionCommand(t *testing.T) {
 	want := "go-khard v1.2.3 (" + runtime.Version() + ")\n"
 	if stdout.String() != want {
 		t.Fatalf("version output = %q, want %q", stdout.String(), want)
+	}
+}
+
+func TestConfigFlagsAndHelpDoNotCreateFiles(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	var output bytes.Buffer
+	rootCmd.SetOut(&output)
+	rootCmd.SetArgs([]string{"--help"})
+	t.Cleanup(func() { rootCmd.SetArgs(nil); rootCmd.SetOut(nil) })
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(config.DefaultPath()); !os.IsNotExist(err) {
+		t.Fatalf("help created app config: %v", err)
+	}
+
+	rootCmd.SetArgs([]string{"config", "list-addressbooks"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(config.DefaultPath()); err != nil {
+		t.Fatalf("config startup did not create app file: %v", err)
+	}
+	if _, err := os.Stat(config.CalendarsPath()); !os.IsNotExist(err) {
+		t.Fatalf("created shared collections: %v", err)
 	}
 }

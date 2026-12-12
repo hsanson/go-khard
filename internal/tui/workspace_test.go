@@ -348,3 +348,98 @@ func hasMouseTarget(m *model, target mouseTarget) bool {
 	}
 	return false
 }
+
+func TestReadonlyContactAllowsCopyButNotMutation(t *testing.T) {
+	root := t.TempDir()
+	readonly := config.Source{Path: filepath.Join(root, "source"), Types: []string{"contacts"}, Readonly: true}
+	target := config.Source{Path: filepath.Join(root, "target"), Types: []string{"contacts"}}
+	path := filepath.Join(readonly.Path, "ada.vcf")
+	if err := os.MkdirAll(readonly.Path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("BEGIN:VCARD\nVERSION:4.0\nFN:Ada\nEND:VCARD\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Sources: []config.Source{readonly, target}}
+	store := contact.NewStore(cfg)
+	contacts, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &model{store: store, cfg: cfg, books: cfg.Addressbooks(), contacts: contacts, visible: contacts, selected: map[string]bool{path: true}}
+	if !m.canCopy() || m.canMove() || m.canMerge() {
+		t.Fatalf("read-only operations: copy=%v move=%v merge=%v", m.canCopy(), m.canMove(), m.canMerge())
+	}
+	m.startForm(&contacts[0], nil)
+	if m.mode == modeForm {
+		t.Fatal("opened read-only contact editor")
+	}
+	m.op, m.bookCursor = opCopy, 1
+	if err := m.executeOperation(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("copy removed read-only original: %v", err)
+	}
+	entries, err := os.ReadDir(target.Path)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("copy destination = %#v, %v", entries, err)
+	}
+}
+
+func TestBookDestinationDialogShowsOnlyWritableNames(t *testing.T) {
+	root := t.TempDir()
+	books := []config.Source{
+		{Path: filepath.Join(root, "one", "contacts"), Types: []string{"contacts"}, DisplayName: "Family"},
+		{Path: filepath.Join(root, "archive", "contacts"), Types: []string{"contacts"}, DisplayName: "Archive", Readonly: true},
+		{Path: filepath.Join(root, "two", "contacts"), Types: []string{"contacts"}, DisplayName: "Family"},
+		{Path: filepath.Join(root, "events"), Types: []string{"events"}, DisplayName: "Events"},
+	}
+	for _, op := range []operation{opCopy, opMove, opMerge} {
+		m := &model{
+			mode: modeBooks, op: op, width: 100, height: 30, books: books,
+			bookCursor: 0, styles: DefaultStyles(), mouse: &mouseState{},
+		}
+		view := ansi.Strip(m.bookView())
+		for _, want := range []string{"Family (one/contacts)", "Family (two/contacts)"} {
+			if !strings.Contains(view, want) {
+				t.Fatalf("%v dialog missing %q:\n%s", op, want, view)
+			}
+		}
+		for _, unwanted := range []string{"Archive", "Events", books[0].Path, books[2].Path} {
+			if strings.Contains(view, unwanted) {
+				t.Fatalf("%v dialog shows %q:\n%s", op, unwanted, view)
+			}
+		}
+		var targets []mouseHit
+		for _, hit := range m.mouse.hits {
+			if hit.kind == mouseBook {
+				targets = append(targets, hit)
+			}
+		}
+		if len(targets) != 2 || targets[0].index != 0 || targets[1].index != 2 ||
+			targets[1].rect.y != targets[0].rect.y+1 {
+			t.Fatalf("%v destination mouse targets = %+v", op, targets)
+		}
+	}
+	books[0].Path = filepath.Join(root, "a", "personal", "contacts")
+	books[2].Path = filepath.Join(root, "b", "personal", "contacts")
+	m := &model{mode: modeBooks, op: opCopy, width: 100, height: 30, books: books, styles: DefaultStyles(), mouse: &mouseState{}}
+	view := ansi.Strip(m.bookView())
+	for _, want := range []string{"Family (a/personal/contacts)", "Family (b/personal/contacts)"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("shared folder names were not distinguished by a short suffix:\n%s", view)
+		}
+	}
+	for _, book := range []config.Source{books[0], books[2]} {
+		if strings.Contains(view, book.Path) {
+			t.Fatalf("full path leaked into destination dialog:\n%s", view)
+		}
+	}
+	books[2].DisplayName = "Work"
+	m = &model{mode: modeBooks, op: opCopy, width: 100, height: 30, books: books, styles: DefaultStyles(), mouse: &mouseState{}}
+	view = ansi.Strip(m.bookView())
+	if !strings.Contains(view, "Family") || !strings.Contains(view, "Work") || strings.Contains(view, "personal/contacts") {
+		t.Fatalf("unique names should have no path fragments:\n%s", view)
+	}
+}

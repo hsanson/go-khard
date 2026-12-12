@@ -146,6 +146,13 @@ func RunAddEmail(store *contact.Store, cfg *config.Config, sender *mail.Address)
 	if len(cfg.Addressbooks()) == 0 {
 		return fmt.Errorf("no addressbooks configured")
 	}
+	writable := false
+	for _, book := range cfg.Addressbooks() {
+		writable = writable || !book.Readonly
+	}
+	if !writable {
+		return fmt.Errorf("no writable addressbooks configured")
+	}
 	card := make(vcard.Card)
 	name := strings.TrimSpace(sender.Name)
 	if name == "" {
@@ -306,7 +313,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "k", "up":
 			m.detailScroll = max(0, m.detailScroll-1)
 		case "enter", "e":
-			if c := m.current(); c != nil {
+			if c := m.current(); c != nil && !c.Book.Readonly {
 				m.startForm(c, nil)
 			}
 		case "n":
@@ -345,7 +352,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.detailScroll = 0
 		}
 	case "e":
-		if c := m.current(); c != nil {
+		if c := m.current(); c != nil && !c.Book.Readonly {
 			m.startForm(c, nil)
 		}
 	case "n":
@@ -360,7 +367,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case "d":
 		if m.selectedCount() > 0 {
-			m.startConfirmation(opDelete)
+			allowed := true
+			for _, c := range m.selectedTargets() {
+				allowed = allowed && !c.Book.Readonly
+			}
+			if allowed {
+				m.startConfirmation(opDelete)
+			}
 		}
 	case "M":
 		if m.canMerge() {
@@ -420,9 +433,9 @@ func (m *model) updateBooks(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "shift+tab":
 		cycleDialogAction(&m.dialogFocus, -1, false)
 	case "j", "down":
-		moveDialogCursor(&m.dialogFocus, &m.bookCursor, len(m.books), 1, false)
+		m.moveBookCursor(1)
 	case "k", "up":
-		moveDialogCursor(&m.dialogFocus, &m.bookCursor, len(m.books), -1, false)
+		m.moveBookCursor(-1)
 	case "left", "h":
 		selectDialogAction(&m.dialogFocus, dialogFocusPrimary)
 	case "right", "l":
@@ -709,20 +722,66 @@ func (m *model) centerDialog(content string, hits []mouseHit) string {
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box)
 }
 
+func (m *model) moveBookCursor(delta int) {
+	choices := m.writableBooks()
+	if len(choices) == 0 {
+		return
+	}
+	position := 0
+	for i, index := range choices {
+		if index == m.bookCursor {
+			position = i
+			break
+		}
+	}
+	moveDialogCursor(&m.dialogFocus, &position, len(choices), delta, false)
+	m.bookCursor = choices[position]
+}
+
 func (m *model) bookView() string {
 	var b strings.Builder
-	hits := make([]mouseHit, 0, len(m.books)+2)
+	choices := m.writableBooks()
+	hits := make([]mouseHit, 0, len(choices)+2)
+	nameCounts := make(map[string]int, len(choices))
+	for _, i := range choices {
+		nameCounts[m.books[i].Name()]++
+	}
 	b.WriteString(m.styles.Accent.Render("Select target addressbook") + "\n\n")
-	for i, book := range m.books {
+	for row, i := range choices {
+		book := m.books[i]
 		prefix := "  "
 		if i == m.bookCursor && m.dialogFocus == dialogFocusControl {
 			prefix = "› "
 		}
-		line := prefix + book.Name() + "  " + m.styles.Subtle.Render(book.Path)
+		label := book.Name()
+		if nameCounts[label] > 1 {
+			fragment, parent := filepath.Base(book.Path), filepath.Dir(book.Path)
+			for {
+				collision := false
+				for _, other := range choices {
+					if other != i && m.books[other].Name() == label &&
+						strings.HasSuffix(filepath.ToSlash(m.books[other].Path), "/"+filepath.ToSlash(fragment)) {
+						collision = true
+						break
+					}
+				}
+				if !collision {
+					break
+				}
+				if parent == filepath.Dir(parent) {
+					fragment += fmt.Sprintf(" #%d", i+1)
+					break
+				}
+				fragment = filepath.Join(filepath.Base(parent), fragment)
+				parent = filepath.Dir(parent)
+			}
+			label += " (" + fragment + ")"
+		}
+		line := prefix + label
 		if i == m.bookCursor && m.dialogFocus == dialogFocusControl {
 			line = m.styles.SelectedRow.Render(line)
 		}
-		hits = append(hits, mouseHit{rect: mouseRect{x: 0, y: 2 + i, width: max(1, ansi.StringWidth(line)), height: 1}, kind: mouseBook, index: i})
+		hits = append(hits, mouseHit{rect: mouseRect{x: 0, y: 2 + row, width: max(1, ansi.StringWidth(line)), height: 1}, kind: mouseBook, index: i})
 		b.WriteString(line + "\n")
 	}
 	content, actionHits := dialogWithActions(strings.TrimSuffix(b.String(), "\n"), []dialogAction{

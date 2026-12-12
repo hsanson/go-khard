@@ -399,7 +399,9 @@ func (m *model) buildEditorPopup(row editorRow) *huh.Form {
 	if row.key == "addressbook" {
 		options := make([]huh.Option[int], 0, len(m.books))
 		for i, book := range m.books {
-			options = append(options, huh.NewOption(book.Name(), i))
+			if !book.Readonly && book.HasType("contacts") {
+				options = append(options, huh.NewOption(book.Name(), i))
+			}
 		}
 		return popup(m.formTheme, huh.NewSelect[int]().Title("Addressbook").Options(options...).Value(&m.form.book))
 	}

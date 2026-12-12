@@ -72,6 +72,11 @@ func (m *model) activateEmailMatchDialog() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	existing := m.emailMatches[m.emailMatchCursor]
+	if existing.Book.Readonly {
+		m.message = "cannot merge a read-only contact"
+		m.messageErr = true
+		return m, nil
+	}
 	m.op = opMerge
 	m.mergeTargets = []contact.Contact{existing, m.emailSender}
 	for i, book := range m.books {
@@ -193,13 +198,14 @@ func (m *model) startBookOperation(op operation) {
 		m.messageErr = true
 		return
 	}
-	if len(m.books) == 0 {
+	choices := m.writableBooks()
+	if len(choices) == 0 {
 		m.op = opNone
-		m.message = "no addressbooks configured"
+		m.message = "no writable addressbooks configured"
 		m.messageErr = true
 		return
 	}
-	m.bookCursor = 0
+	m.bookCursor = choices[0]
 	m.dialogFocus = dialogFocusControl
 	m.mode = modeBooks
 }
@@ -216,7 +222,7 @@ func (m *model) activateBookDialog() (tea.Model, tea.Cmd) {
 		m.cancelBookOperation()
 		return m, nil
 	}
-	if len(m.books) == 0 {
+	if len(m.books) == 0 || m.books[m.bookCursor].Readonly {
 		return m, nil
 	}
 	if m.op == opMerge {
@@ -305,6 +311,16 @@ func (m *model) cancelConfirmation() {
 }
 func (m *model) executeOperation() error {
 	targets := m.targets()
+	if (m.op == opCopy || m.op == opMove || m.op == opMerge) && m.books[m.bookCursor].Readonly {
+		return fmt.Errorf("destination addressbook is read-only")
+	}
+	if m.op != opCopy {
+		for _, c := range targets {
+			if c.Book.Readonly {
+				return fmt.Errorf("addressbook %s is read-only", c.Book.Name())
+			}
+		}
+	}
 	switch m.op {
 	case opDelete:
 		for _, c := range targets {
@@ -365,6 +381,11 @@ func (m *model) reload(err error, preferredPath string, fallback int) {
 
 func (m *model) startForm(c *contact.Contact, merged []contact.Contact) {
 	card := make(vcard.Card)
+	if c != nil && c.Path != "" && c.Book.Readonly {
+		m.message = "contact is read-only"
+		m.messageErr = true
+		return
+	}
 	if c != nil {
 		card = contact.Clone(c.Card)
 	}
@@ -382,6 +403,12 @@ func (m *model) startForm(c *contact.Contact, merged []contact.Contact) {
 				book = i
 				break
 			}
+		}
+	}
+	if len(m.books) > 0 && m.books[book].Readonly {
+		for _, index := range m.writableBooks() {
+			book = index
+			break
 		}
 	}
 	m.formOrigin = m.focusedPane
@@ -403,6 +430,10 @@ func (m *model) startFormDelete() {
 func (m *model) preparedFormCard() (vcard.Card, bool) {
 	if len(m.books) == 0 {
 		m.form.errMsg = "No addressbooks configured"
+		return nil, false
+	}
+	if m.books[m.form.book].Readonly {
+		m.form.errMsg = "Addressbook is read-only"
 		return nil, false
 	}
 	card := contact.Clone(m.form.card)
@@ -450,6 +481,10 @@ func (m *model) saveForm() tea.Cmd {
 	existing := ""
 	if m.form.editing != nil {
 		existing = m.form.editing.Path
+	}
+	if m.form.editing != nil && m.form.editing.Path != "" && m.form.editing.Book.Readonly {
+		m.form.errMsg = "Contact is read-only"
+		return nil
 	}
 	book := m.books[m.form.book]
 	if m.form.editing != nil && m.form.editing.Book.Path != book.Path {
@@ -502,7 +537,7 @@ func (m *model) startMerge() tea.Cmd {
 	m.op = opMerge
 	if len(books) > 1 {
 		m.mode = modeBooks
-		m.bookCursor = 0
+		m.bookCursor = m.writableBooks()[0]
 		m.dialogFocus = dialogFocusControl
 		return nil
 	}
