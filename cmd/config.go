@@ -17,7 +17,9 @@ func newConfigCommand() *cobra.Command {
 				return err
 			}
 			for _, source := range cfg.Addressbooks() {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", source.Name(), source.Path)
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", source.Name(), source.Path); err != nil {
+					return err
+				}
 			}
 			return nil
 		},

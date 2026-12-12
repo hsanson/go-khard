@@ -54,7 +54,7 @@ func installThemeTemplate(path string) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	if err = file.Chmod(info.Mode().Perm()); err == nil {
 		_, err = file.Write(themeTemplate)
 	}

@@ -225,9 +225,10 @@ func (m *model) updateMouse(event tea.MouseEvent) (tea.Model, tea.Cmd) {
 			break
 		}
 		action := detailActionCopy
-		if hit.kind == mouseDetailMail {
+		switch hit.kind {
+		case mouseDetailMail:
 			action = detailActionMail
-		} else if hit.kind == mouseDetailOpen {
+		case mouseDetailOpen:
 			action = detailActionOpen
 		}
 		m.focusedPane = paneDetails
