@@ -657,6 +657,7 @@ func conflictLabel(key string) string {
 		"name-suffix":            "Suffix",
 		vcard.FieldAnniversary:   "Anniversary",
 		vcard.FieldBirthday:      "Birthday",
+		"DEATHDATE":              "Death Date",
 		vcard.FieldNote:          "Note",
 	}
 	if label := labels[key]; label != "" {

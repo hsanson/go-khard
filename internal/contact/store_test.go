@@ -101,6 +101,36 @@ func TestMergeResolvesNameComponentsAndSingletons(t *testing.T) {
 	}
 }
 
+func TestDeathDateMergeNormalizesOnlyStandardDate(t *testing.T) {
+	a, b := make(vcard.Card), make(vcard.Card)
+	a.SetValue("DEATHDATE", "20100119")
+	b.SetValue("DEATHDATE", "2010-01-19")
+	a.SetValue("X-DEATHDATE", "legacy")
+	b.SetValue("X-DEATHDATE", "other")
+	conflicts := Conflicts([]vcard.Card{a, b})
+	if _, exists := conflicts["DEATHDATE"]; exists {
+		t.Fatalf("equivalent death dates conflict: %#v", conflicts)
+	}
+	if _, exists := conflicts["X-DEATHDATE"]; exists {
+		t.Fatalf("private list property reported as scalar conflict: %#v", conflicts)
+	}
+	merged := Merge([]vcard.Card{a, b}, nil)
+	if got := merged.Value("DEATHDATE"); got != "2010-01-19" {
+		t.Fatalf("merged death date = %q", got)
+	}
+	if got := merged.Values("X-DEATHDATE"); len(got) != 2 || got[0] != "legacy" || got[1] != "other" {
+		t.Fatalf("private death dates = %#v", got)
+	}
+	a.SetValue("DEATHDATE", "text=unknown")
+	b.SetValue("DEATHDATE", "2024-01-02T03:04:05Z")
+	if got := Conflicts([]vcard.Card{a, b})["DEATHDATE"]; len(got) != 2 {
+		t.Fatalf("distinct death date values = %#v", got)
+	}
+	if got := Merge([]vcard.Card{a, b}, map[string]string{"DEATHDATE": "2024-01-02T03:04:05Z"}).Value("DEATHDATE"); got != "2024-01-02T03:04:05Z" {
+		t.Fatalf("chosen date-time = %q", got)
+	}
+}
+
 func TestPreferredContactValuesUseTypeScoreAndAlphabeticalTieBreak(t *testing.T) {
 	card := make(vcard.Card)
 	card.Add(vcard.FieldEmail, typedField("z-custom@example.net", "school"))

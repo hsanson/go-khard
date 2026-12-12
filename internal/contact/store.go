@@ -411,7 +411,7 @@ func Merge(cards []vcard.Card, scalarChoices map[string]string) vcard.Card {
 		name.HonorificPrefix != "" || name.HonorificSuffix != "" {
 		out.SetName(name)
 	}
-	for _, key := range []string{vcard.FieldBirthday, vcard.FieldAnniversary} {
+	for _, key := range []string{vcard.FieldBirthday, vcard.FieldAnniversary, "DEATHDATE"} {
 		if value := out.Value(key); value != "" {
 			out.SetValue(key, normalizedScalarValue(key, value))
 		}
@@ -456,7 +456,7 @@ func Conflicts(cards []vcard.Card) map[string][]string {
 }
 func normalizedScalarValue(key, value string) string {
 	value = strings.TrimSpace(value)
-	if key == vcard.FieldBirthday || key == vcard.FieldAnniversary {
+	if key == vcard.FieldBirthday || key == vcard.FieldAnniversary || key == "DEATHDATE" {
 		if parsed, err := time.Parse("20060102", value); err == nil {
 			return parsed.Format("2006-01-02")
 		}

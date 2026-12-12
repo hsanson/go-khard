@@ -23,7 +23,7 @@ func TestEditorRowsCoverKhardTemplate(t *testing.T) {
 	want := []string{
 		vcard.FieldFormattedName, vcard.FieldKind,
 		"name-prefix", "name-first", "name-additional", "name-last", "name-suffix",
-		vcard.FieldNickname, vcard.FieldAnniversary, vcard.FieldBirthday,
+		vcard.FieldNickname, vcard.FieldAnniversary, vcard.FieldBirthday, "DEATHDATE",
 		vcard.FieldOrganization, vcard.FieldTitle, vcard.FieldRole,
 		vcard.FieldTelephone, vcard.FieldEmail, vcard.FieldAddress,
 		vcard.FieldCategories, vcard.FieldURL, "private-add", vcard.FieldNote, "addressbook",
@@ -39,6 +39,25 @@ func TestEditorRowsCoverKhardTemplate(t *testing.T) {
 		if !found {
 			t.Errorf("editor has no row for %s", key)
 		}
+	}
+}
+
+func TestDeathDateRowsKeepPrivateExtensionDistinct(t *testing.T) {
+	card := make(vcard.Card)
+	card.SetValue("DEATHDATE", "20100119")
+	card.SetValue("X-DEATHDATE", "legacy")
+	rows := contactFieldRows(card, true)
+	var standard, private bool
+	for _, row := range rows {
+		switch row.key {
+		case "DEATHDATE":
+			standard = row.label == "Death Date" && row.value == "2010-01-19" && !removableEditorRow(row)
+		case "X-DEATHDATE":
+			private = row.label == "DEATHDATE" && row.value == "legacy" && removableEditorRow(row)
+		}
+	}
+	if !standard || !private {
+		t.Fatalf("standard and private death dates = %#v", rows)
 	}
 }
 

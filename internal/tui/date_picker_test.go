@@ -95,6 +95,62 @@ func TestBirthdayUsesCalendarAndAppliesSelectedDate(t *testing.T) {
 	}
 }
 
+func TestDeathDatePickerAddsEditsClearsAndPreservesUnsupportedValues(t *testing.T) {
+	card := make(vcard.Card)
+	card.SetValue("X-DEATHDATE", "legacy")
+	m := &model{mode: modeForm, width: 100, height: 40, form: formState{card: card}}
+	open := func() {
+		rows := m.editorRows()
+		for i, row := range rows {
+			if row.key == "DEATHDATE" {
+				m.form.cursor = i
+				_ = m.openEditorPopup(rows)
+				if m.form.datePicker == nil || m.form.activeForm != nil {
+					t.Fatalf("death date did not open picker: %#v", m.form)
+				}
+				return
+			}
+		}
+		t.Fatal("missing death date row")
+	}
+	open()
+	m.form.datePicker.selectDate(time.Date(1815, time.December, 10, 0, 0, 0, 0, time.UTC))
+	m.submitEditorDialog()
+	if got := card.Value("DEATHDATE"); got != "1815-12-10" {
+		t.Fatalf("added death date = %q", got)
+	}
+	card.SetValue("DEATHDATE", "text=unknown")
+	open()
+	if got := m.form.datePicker.value(); got != "text=unknown" {
+		t.Fatalf("untouched text value = %q", got)
+	}
+	m.submitEditorDialog()
+	if got := card.Value("DEATHDATE"); got != "text=unknown" {
+		t.Fatalf("saved text value = %q", got)
+	}
+	card.SetValue("DEATHDATE", "2024-01-02T03:04:05Z")
+	open()
+	m.submitEditorDialog()
+	if got := card.Value("DEATHDATE"); got != "2024-01-02T03:04:05Z" {
+		t.Fatalf("saved date-time value = %q", got)
+	}
+	open()
+	m.form.datePicker.selectDate(time.Date(2025, time.January, 19, 0, 0, 0, 0, time.UTC))
+	m.submitEditorDialog()
+	if got := card.Value("DEATHDATE"); got != "2025-01-19" {
+		t.Fatalf("edited death date = %q", got)
+	}
+	open()
+	m.form.dialogFocus = dialogFocusDelete
+	_, _ = m.activateEditorDialog()
+	if _, exists := card["DEATHDATE"]; exists {
+		t.Fatalf("Clear retained death date: %#v", card["DEATHDATE"])
+	}
+	if got := card.Value("X-DEATHDATE"); got != "legacy" {
+		t.Fatalf("private extension changed = %q", got)
+	}
+}
+
 func TestCalendarMouseSelectsAndClearsDate(t *testing.T) {
 	card := make(vcard.Card)
 	card.SetValue(vcard.FieldBirthday, "2000-01-01")

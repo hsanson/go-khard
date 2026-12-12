@@ -64,6 +64,7 @@ func contactFieldRows(card vcard.Card, editable bool) []editorRow {
 	appendSection("dates", "Important dates", scalars(
 		vcard.FieldAnniversary, "Anniversary",
 		vcard.FieldBirthday, "Birthday",
+		"DEATHDATE", "Death Date",
 	))
 	appendSection("work", "Organisation", repeated(vcard.FieldOrganization, "Organisation", "organisation"))
 	appendSection("title", "Titles", repeated(vcard.FieldTitle, "Title", "title"))
@@ -132,7 +133,7 @@ func removableEditorRow(row editorRow) bool {
 	return selectableEditorRow(row) && !row.add && row.key != "addressbook" &&
 		row.key != "form-save" && row.key != "form-cancel" && row.key != "form-delete" &&
 		row.key != vcard.FieldFormattedName && row.key != vcard.FieldKind && row.key != vcard.FieldNote &&
-		row.key != vcard.FieldBirthday && row.key != vcard.FieldAnniversary && !isNameKey(row.key)
+		!isContactDateKey(row.key) && !isNameKey(row.key)
 }
 
 func (m *model) currentEditorRow() (editorRow, bool) {
@@ -430,7 +431,7 @@ func (m *model) buildEditorPopup(row editorRow) *huh.Form {
 			huh.NewOption("Location", "location"), huh.NewOption("Application", "application"),
 			huh.NewOption("Device", "device"),
 		).Value(&m.form.tmp[0]))
-	case vcard.FieldBirthday, vcard.FieldAnniversary:
+	case vcard.FieldBirthday, vcard.FieldAnniversary, "DEATHDATE":
 		return nil
 	case vcard.FieldTelephone, vcard.FieldEmail:
 		return m.typedPopup(row)
@@ -668,12 +669,12 @@ func privateName(value string) error {
 	return nil
 }
 func isContactDateKey(key string) bool {
-	return key == vcard.FieldBirthday || key == vcard.FieldAnniversary
+	return key == vcard.FieldBirthday || key == vcard.FieldAnniversary || key == "DEATHDATE"
 }
 
 func scalarValue(card vcard.Card, key string) string {
 	if !isNameKey(key) {
-		if key == vcard.FieldBirthday || key == vcard.FieldAnniversary {
+		if isContactDateKey(key) {
 			return displayDate(card.Value(key))
 		}
 		return card.Value(key)
