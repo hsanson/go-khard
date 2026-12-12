@@ -74,6 +74,10 @@ email = ["school"]
 address = ["vacation"]
 ```
 
+These lists add to, rather than replace, the built-in vCard `TYPE` choices.
+`phone`, `email`, and `address` show these extra types when adding or editing a
+contact's phone numbers, email addresses, and postal addresses, respectively.
+
 ## Collections Configuration
 
 go-khard reads addressbooks configuration from
