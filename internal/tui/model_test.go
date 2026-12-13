@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -111,6 +112,73 @@ func TestMoveAndDeleteRequireSelections(t *testing.T) {
 	}
 }
 
+func TestReadonlyContactActionsShowErrorAndClearOnNextAction(t *testing.T) {
+	readonly := config.Source{Path: "/archive", Type: "addressbook", DisplayName: "Archive", Readonly: true}
+	writable := config.Source{Path: "/personal", Type: "addressbook", DisplayName: "Personal"}
+	contacts := []contact.Contact{
+		{Path: "/archive/ada.vcf", Book: readonly},
+		{Path: "/personal/bob.vcf", Book: writable},
+	}
+	m := &model{mode: modeList, books: []config.Source{readonly, writable}, contacts: contacts, visible: contacts,
+		selected: map[string]bool{contacts[0].Path: true, contacts[1].Path: true}, styles: DefaultStyles()}
+	edit := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}}
+	_, _ = m.Update(edit)
+	if m.mode != modeList || m.message != "addressbook Archive is read-only" || !m.messageErr ||
+		!strings.Contains(m.contactListView(60, 12, 0, 0), m.styles.Error.Render(m.message)) {
+		t.Fatalf("readonly list edit: mode=%v message=%q error=%v", m.mode, m.message, m.messageErr)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, _ = m.Update(edit)
+	if m.focusedPane != paneDetails || m.mode != modeList || !m.messageErr {
+		t.Fatalf("readonly Details e: pane=%v mode=%v error=%v", m.focusedPane, m.mode, m.messageErr)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}})
+	if m.message != "" || m.messageErr {
+		t.Fatalf("next action did not clear error: %q", m.message)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.mode != modeList || m.message != "addressbook Archive is read-only" {
+		t.Fatalf("readonly Details Enter: mode=%v message=%q", m.mode, m.message)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	if m.mode != modeList || m.op != opNone || m.message != "addressbook Archive is read-only" || !m.messageErr {
+		t.Fatalf("mixed selection delete: mode=%v op=%v message=%q", m.mode, m.op, m.message)
+	}
+	for _, key := range []rune{'m', 'M'} {
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
+		if m.mode != modeList || m.op != opNone || m.message != "addressbook Archive is read-only" || !m.messageErr {
+			t.Fatalf("mixed selection %c: mode=%v op=%v message=%q", key, m.mode, m.op, m.message)
+		}
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	if m.current().Path != contacts[1].Path || m.message != "" || m.messageErr {
+		t.Fatalf("contact change retained error: cursor=%d message=%q", m.cursor, m.message)
+	}
+	_, _ = m.Update(edit)
+	if m.mode != modeForm || m.form.editing == nil || m.form.editing.Path != contacts[1].Path {
+		t.Fatalf("writable contact did not open editor: mode=%v", m.mode)
+	}
+}
+
+func TestReadonlyContactStillAllowsNewAndCopyOut(t *testing.T) {
+	readonly := config.Source{Path: "/archive", Type: "addressbook", Readonly: true}
+	writable := config.Source{Path: "/personal", Type: "addressbook"}
+	entry := contact.Contact{Path: "/archive/ada.vcf", Book: readonly}
+	m := &model{mode: modeList, books: []config.Source{readonly, writable}, contacts: []contact.Contact{entry},
+		visible: []contact.Contact{entry}, selected: map[string]bool{entry.Path: true}}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+	if m.mode != modeBooks || m.op != opCopy || m.books[m.bookCursor].Path != writable.Path {
+		t.Fatalf("copy out of readonly source: mode=%v op=%v destination=%d", m.mode, m.op, m.bookCursor)
+	}
+	m.cancelBookOperation()
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	if m.mode != modeForm || m.form.editing != nil || m.books[m.form.book].Readonly {
+		t.Fatalf("new from readonly source: mode=%v book=%d", m.mode, m.form.book)
+	}
+}
+
 func TestMouseSelectsAndFocusesContactDetails(t *testing.T) {
 	book := config.Source{Path: "/tmp/one", Type: "addressbook", DisplayName: "One"}
 	entry := contact.Contact{Path: "/tmp/one/a.vcf", Book: book, Card: vcard.Card{vcard.FieldFormattedName: []*vcard.Field{{Value: "Ada"}}}}
@@ -175,7 +243,7 @@ func TestMouseAddressbookLabelCyclesFilter(t *testing.T) {
 }
 
 func TestNewContactUsesNAndPlainAIsUnbound(t *testing.T) {
-	m := &model{mode: modeList}
+	m := &model{mode: modeList, books: []config.Source{{Path: "/tmp/one", Type: "addressbook"}}}
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
 	if m.mode != modeList {
 		t.Fatalf("plain a opened new contact form: mode=%v", m.mode)

@@ -188,34 +188,6 @@ func unquoteINI(value string) string {
 	return strings.ReplaceAll(value[1:len(value)-1], `\'`, `'`)
 }
 
-func parseINIList(value string) []string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return nil
-	}
-	var values []string
-	start := 0
-	quote := byte(0)
-	for index := 0; index <= len(value); index++ {
-		if index == len(value) || (value[index] == ',' && quote == 0) {
-			item := unquoteINI(strings.TrimSpace(value[start:index]))
-			if item != "" {
-				values = append(values, item)
-			}
-			start = index + 1
-			continue
-		}
-		if value[index] == '\'' || value[index] == '"' {
-			if quote == 0 {
-				quote = value[index]
-			} else if quote == value[index] && (index == 0 || value[index-1] != '\\') {
-				quote = 0
-			}
-		}
-	}
-	return values
-}
-
 func parseINIBool(value string) (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", "false", "off", "no", "0":
@@ -225,8 +197,4 @@ func parseINIBool(value string) (bool, error) {
 	default:
 		return false, fmt.Errorf("invalid boolean %q", value)
 	}
-}
-
-func hasGlobMeta(value string) bool {
-	return strings.ContainsAny(value, "*?[")
 }

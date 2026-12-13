@@ -98,6 +98,7 @@ type model struct {
 	detailScroll                  int
 	message                       string
 	messageErr                    bool
+	readonlyFeedback              bool
 	showHelp                      bool
 	conflicts                     []string
 	conflictValues                map[string][]string
@@ -277,6 +278,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
+	m.clearReadonlyFeedback()
 	if k.String() == "?" {
 		m.showHelp = true
 		return m, nil
@@ -313,11 +315,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "k", "up":
 			m.detailScroll = max(0, m.detailScroll-1)
 		case "enter", "e":
-			if c := m.current(); c != nil && !c.Book.Readonly {
-				m.startForm(c, nil)
+			if c := m.current(); c != nil {
+				if c.Book.Readonly {
+					m.showReadonlyError(c)
+				} else {
+					m.startForm(c, nil)
+				}
 			}
 		case "n":
-			m.startForm(nil, nil)
+			m.startNewContact()
 		}
 		return m, nil
 	}
@@ -352,11 +358,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.detailScroll = 0
 		}
 	case "e":
-		if c := m.current(); c != nil && !c.Book.Readonly {
-			m.startForm(c, nil)
+		if c := m.current(); c != nil {
+			if c.Book.Readonly {
+				m.showReadonlyError(c)
+			} else {
+				m.startForm(c, nil)
+			}
 		}
 	case "n":
-		m.startForm(nil, nil)
+		m.startNewContact()
 	case "c":
 		if m.canCopy() {
 			m.startBookOperation(opCopy)
@@ -364,20 +374,25 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case "m":
 		if m.canMove() {
 			m.startBookOperation(opMove)
+		} else if c := m.readonlySelected(); c != nil {
+			m.showReadonlyError(c)
 		}
 	case "d":
 		if m.selectedCount() > 0 {
-			allowed := true
-			for _, c := range m.selectedTargets() {
-				allowed = allowed && !c.Book.Readonly
-			}
-			if allowed {
+			if c := m.readonlySelected(); c != nil {
+				m.showReadonlyError(c)
+			} else {
 				m.startConfirmation(opDelete)
 			}
 		}
 	case "M":
 		if m.canMerge() {
 			return m, m.startMerge()
+		}
+		if m.selectedCount() >= 2 {
+			if c := m.readonlySelected(); c != nil {
+				m.showReadonlyError(c)
+			}
 		}
 	}
 	m.clamp()
@@ -1066,10 +1081,22 @@ func (m *model) shortcutsLegend() string {
 	case modeConflict:
 		return "[←/→] Change  [tab/↑/↓] Actions  [enter/space] Apply  [esc/q/ctrl+c] Cancel  [?] Help"
 	}
-	if m.focusedPane == paneDetails {
-		return "[q] Exit  [h/esc] Contacts  [j/k ↑/↓] Scroll  [enter/e] Edit  [n] New  [tab/shift+tab] Pane  [?] Help"
+	newAction := ""
+	if len(m.writableBooks()) > 0 {
+		newAction = "  [n] New"
 	}
-	legend := "[esc/q] Exit  [j/k ↑/↓] Move  [tab/shift+tab l] Details  [[/]] Addressbook  [/] Search  [e] Edit  [n] New  [space] Select  [?] Help"
+	if m.focusedPane == paneDetails {
+		legend := "[q] Exit  [h/esc] Contacts  [j/k ↑/↓] Scroll"
+		if c := m.current(); c != nil && !c.Book.Readonly {
+			legend += "  [enter/e] Edit"
+		}
+		return legend + newAction + "  [tab/shift+tab] Pane  [?] Help"
+	}
+	legend := "[esc/q] Exit  [j/k ↑/↓] Move  [tab/shift+tab l] Details  [[/]] Addressbook  [/] Search"
+	if c := m.current(); c != nil && !c.Book.Readonly {
+		legend += "  [e] Edit"
+	}
+	legend += newAction + "  [space] Select  [?] Help"
 	if m.canCopy() {
 		legend += "  [c] Copy"
 	}
@@ -1079,7 +1106,7 @@ func (m *model) shortcutsLegend() string {
 	if m.canMerge() {
 		legend += "  [M] Merge"
 	}
-	if m.selectedCount() > 0 {
+	if m.selectedCount() > 0 && m.readonlySelected() == nil {
 		legend += "  [d] Delete"
 	}
 	return legend
@@ -1139,8 +1166,8 @@ func (m *model) helpLines() []string {
 			"q                 Exit",
 			"j/k, ↑/↓          Scroll contact details",
 			"tab / shift-tab   Change pane",
-			"enter, e          Edit contact",
-			"n                 New contact",
+			"enter, e          Edit contact (writable items only)",
+			"n                 New contact (writable addressbook required)",
 		}
 	}
 	lines := []string{
@@ -1151,22 +1178,18 @@ func (m *model) helpLines() []string {
 		"l, →, enter       Focus Details",
 		"[ / ]             Previous / next addressbook",
 		"/                 Search contacts",
-		"e                 Edit contact",
-		"n                 New contact",
+		"e                 Edit contact (writable items only)",
+		"n                 New contact (writable addressbook required)",
 		"space             Select/unselect contact",
 	}
 	if m.canCopy() {
 		lines = append(lines, "c                 Copy selected contacts")
 	}
-	if m.canMove() {
-		lines = append(lines, "m                 Move selected contacts")
-	}
-	if m.canMerge() {
-		lines = append(lines, "M                 Merge selected contacts")
-	}
-	if m.selectedCount() > 0 {
-		lines = append(lines, "d                 Delete selected contacts")
-	}
+	lines = append(lines,
+		"m                 Move selected contacts (writable items only)",
+		"M                 Merge selected contacts (writable items only)",
+	)
+	lines = append(lines, "d                 Delete selected contacts (writable items only)")
 	return lines
 }
 

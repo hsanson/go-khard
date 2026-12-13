@@ -19,6 +19,13 @@ func (m *model) current() *contact.Contact {
 	}
 	return &m.visible[m.cursor]
 }
+
+func (m *model) showReadonlyError(c *contact.Contact) {
+	m.message = fmt.Sprintf("addressbook %s is read-only", c.Book.Name())
+	m.messageErr = true
+	m.readonlyFeedback = true
+}
+
 func (m *model) selectedTargets() []contact.Contact {
 	out := make([]contact.Contact, 0, m.selectedCount())
 	for _, c := range m.contacts {
@@ -414,6 +421,15 @@ func (m *model) startForm(c *contact.Contact, merged []contact.Contact) {
 	m.formOrigin = m.focusedPane
 	m.form = formState{card: card, cursor: 1, book: book, editing: c, merged: merged}
 	m.mode = modeForm
+}
+
+func (m *model) startNewContact() {
+	if len(m.writableBooks()) == 0 {
+		m.message = "no writable addressbooks configured"
+		m.messageErr = true
+		return
+	}
+	m.startForm(nil, nil)
 }
 
 func (m *model) startFormDelete() {

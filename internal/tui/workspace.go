@@ -125,8 +125,17 @@ func (m *model) resetDetailState() {
 	m.clearDetailAction()
 }
 
+func (m *model) clearReadonlyFeedback() {
+	if m.readonlyFeedback {
+		m.message = ""
+		m.messageErr = false
+		m.readonlyFeedback = false
+	}
+}
+
 func (m *model) resetDetailsIfContactChanged(previous string) {
 	if m.currentPath() != previous {
+		m.clearReadonlyFeedback()
 		m.resetDetailState()
 	}
 }
@@ -179,6 +188,15 @@ func (m *model) canMerge() bool {
 		}
 	}
 	return true
+}
+
+func (m *model) readonlySelected() *contact.Contact {
+	for i := range m.contacts {
+		if c := &m.contacts[i]; m.selected[c.Path] && c.Book.Readonly {
+			return c
+		}
+	}
+	return nil
 }
 
 func (m *model) workspaceView(mainHeight int) string {
@@ -378,9 +396,13 @@ func (m *model) contactDetailsView(width, height, x, y int) string {
 		return lipgloss.NewStyle().Width(width).Height(height).MaxHeight(height).Render(lipgloss.JoinVertical(lipgloss.Left, title, body))
 	}
 
+	book := current.Book.Name()
+	if current.Book.Readonly {
+		book += " (Read-only)"
+	}
 	rows := []editorRow{
 		{section: true, label: sectionIcons["storage"] + "  Address book"},
-		{key: "addressbook", label: "Addressbook", value: current.Book.Name()},
+		{key: "addressbook", label: "Addressbook", value: book},
 	}
 	rows = append(rows, contactFieldRows(current.Card, false)...)
 	lines := make([]string, 0, len(rows)*2+4)

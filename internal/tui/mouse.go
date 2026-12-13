@@ -165,6 +165,7 @@ func (m *model) updateMouse(event tea.MouseEvent) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	m.clearReadonlyFeedback()
 	switch hit.kind {
 	case mouseContactsPane:
 		m.focusedPane = paneContacts

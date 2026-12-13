@@ -15,7 +15,7 @@ import (
 )
 
 func TestContactDetailsShowCompleteReadOnlyContact(t *testing.T) {
-	book := config.Source{Path: "/contacts/personal", Type: "addressbook", DisplayName: "Personal"}
+	book := config.Source{Path: "/contacts/personal", Type: "addressbook", DisplayName: "Personal", Readonly: true}
 	card := make(vcard.Card)
 	card.SetValue(vcard.FieldFormattedName, "Ada Lovelace")
 	card.SetValue(vcard.FieldBirthday, "18151210")
@@ -36,7 +36,7 @@ func TestContactDetailsShowCompleteReadOnlyContact(t *testing.T) {
 
 	view := ansi.Strip(m.contactDetailsView(60, 80, 0, 0))
 	for _, want := range []string{
-		"Details", "Addressbook", "Personal", "Ada Lovelace", "1815-12-10",
+		"Details", "Addressbook", "Personal (Read-only)", "Ada Lovelace", "1815-12-10",
 		"Email (home, internet)", "ada@example.test", "lovelace@example.test",
 		"Address (work)", "1 Main Street, London, UK", "https://example.test",
 		"󰇮 Mail", "󰖟 Open", " Copy", "Note", "Path",
@@ -62,6 +62,15 @@ func TestContactDetailsShowCompleteReadOnlyContact(t *testing.T) {
 	}
 	if strings.Contains(view, entry.Path) || strings.Contains(view, "…") {
 		t.Fatalf("details expose or truncate the vCard path/note:\n%s", view)
+	}
+}
+
+func TestContactDetailsWritableAddressbookHasNoReadonlyLabel(t *testing.T) {
+	entry := contact.Contact{Book: config.Source{DisplayName: "Work"}}
+	m := &model{visible: []contact.Contact{entry}, styles: DefaultStyles()}
+	view := ansi.Strip(m.contactDetailsView(60, 10, 0, 0))
+	if !strings.Contains(view, "Work") || strings.Contains(view, "Read-only") {
+		t.Fatalf("writable details show incorrect addressbook: %s", view)
 	}
 }
 
@@ -154,8 +163,9 @@ func TestDetailActionTargetsRejectInvalidValues(t *testing.T) {
 }
 
 func TestWorkspacePaneNavigationAndFormOrigin(t *testing.T) {
-	entry := contact.Contact{Card: vcard.Card{vcard.FieldFormattedName: []*vcard.Field{{Value: "Ada"}}}}
-	m := &model{mode: modeList, contacts: []contact.Contact{entry}, visible: []contact.Contact{entry}, selected: map[string]bool{}}
+	book := config.Source{Path: "/tmp/one", Type: "addressbook"}
+	entry := contact.Contact{Card: vcard.Card{vcard.FieldFormattedName: []*vcard.Field{{Value: "Ada"}}}, Book: book}
+	m := &model{mode: modeList, books: []config.Source{book}, contacts: []contact.Contact{entry}, visible: []contact.Contact{entry}, selected: map[string]bool{}}
 
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if m.focusedPane != paneDetails || m.mode != modeList {
@@ -221,6 +231,68 @@ func TestContactActionButtonsFollowSelectionAndDestinations(t *testing.T) {
 	_ = m.View()
 	if !hasMouseTarget(m, mouseMergeAction) {
 		t.Fatal("Merge button is hidden for two selected contacts")
+	}
+}
+
+func TestReadonlyContactFooterAndHelp(t *testing.T) {
+	readonly := config.Source{Path: "/readonly", Type: "addressbook", DisplayName: "Archive", Readonly: true}
+	writable := config.Source{Path: "/writable", Type: "addressbook", DisplayName: "Personal"}
+	contacts := []contact.Contact{
+		{Path: "/readonly/a.vcf", Book: readonly},
+		{Path: "/writable/b.vcf", Book: writable},
+	}
+	m := &model{mode: modeList, books: []config.Source{readonly, writable}, contacts: contacts, visible: contacts,
+		selected: map[string]bool{contacts[0].Path: true, contacts[1].Path: true}}
+	for _, pane := range []workspacePane{paneContacts, paneDetails} {
+		m.focusedPane = pane
+		legend := m.shortcutsLegend()
+		if strings.Contains(legend, "Edit") || strings.Contains(legend, "Delete") || !strings.Contains(legend, "[n] New") {
+			t.Fatalf("readonly pane %v footer: %q", pane, legend)
+		}
+		help := strings.Join(m.helpLines(), "\n")
+		if !strings.Contains(help, "Edit contact (writable items only)") {
+			t.Fatalf("readonly pane %v help lost Edit: %q", pane, help)
+		}
+		if pane == paneContacts {
+			if !strings.Contains(help, "Delete selected contacts (writable items only)") ||
+				!strings.Contains(help, "Move selected contacts (writable items only)") ||
+				!strings.Contains(help, "Merge selected contacts (writable items only)") ||
+				!strings.Contains(legend, "[c] Copy") ||
+				strings.Contains(legend, "[m] Move") || strings.Contains(legend, "[M] Merge") {
+				t.Fatalf("readonly selection actions: help=%q footer=%q", help, legend)
+			}
+		}
+	}
+	m.cursor = 1
+	m.focusedPane = paneContacts
+	if legend := m.shortcutsLegend(); !strings.Contains(legend, "[e] Edit") || strings.Contains(legend, "[d] Delete") {
+		t.Fatalf("writable current contact with mixed selection footer: %q", legend)
+	}
+	delete(m.selected, contacts[0].Path)
+	m.focusedPane = paneContacts
+	if legend := m.shortcutsLegend(); !strings.Contains(legend, "[e] Edit") || !strings.Contains(legend, "[d] Delete") {
+		t.Fatalf("writable selection footer: %q", legend)
+	}
+	m.focusedPane = paneDetails
+	if legend := m.shortcutsLegend(); !strings.Contains(legend, "[enter/e] Edit") {
+		t.Fatalf("writable details footer: %q", legend)
+	}
+}
+
+func TestNewRequiresWritableAddressbook(t *testing.T) {
+	locked := config.Source{Path: "/archive", Type: "addressbook", Readonly: true}
+	entry := contact.Contact{Path: "/archive/ada.vcf", Book: locked}
+	for _, pane := range []workspacePane{paneContacts, paneDetails} {
+		m := &model{mode: modeList, focusedPane: pane, books: []config.Source{locked},
+			contacts: []contact.Contact{entry}, visible: []contact.Contact{entry}}
+		if strings.Contains(m.shortcutsLegend(), "[n] New") ||
+			!strings.Contains(strings.Join(m.helpLines(), "\n"), "writable addressbook required") {
+			t.Fatalf("pane %d advertises unavailable New", pane)
+		}
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+		if m.mode != modeList || m.message != "no writable addressbooks configured" || !m.messageErr {
+			t.Fatalf("pane %d opened unavailable New: mode=%v message=%q", pane, m.mode, m.message)
+		}
 	}
 }
 
