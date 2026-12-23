@@ -4,6 +4,10 @@
 collections. It shares collection definitions with
 [`go-khal`](https://github.com/hsanson/go-khal).
 
+In Contacts or Details, press `o` to mail the selected contact or `y` to copy
+an email address, web page URL, or vCard file path. When several values are
+available, use `j`/`k` to choose, Enter to act, and Esc/`q` to cancel.
+
 > [!WARNING]
 > go-khard is beta software. Use it at your own risk: contact editing, moving,
 > merging, and deletion modify vCard files directly and may cause data loss.

@@ -279,6 +279,22 @@ func TestReadonlyContactFooterAndHelp(t *testing.T) {
 	}
 }
 
+func TestKeyboardContactActionHelp(t *testing.T) {
+	m := keyboardContactModel(make(vcard.Card), "")
+	for _, pane := range []workspacePane{paneContacts, paneDetails} {
+		m.focusedPane = pane
+		help := strings.Join(m.helpLines(), "\n")
+		footer := m.shortcutsLegend()
+		for _, want := range []string{"Mail selected contact", "Copy selected contact value"} {
+			if !strings.Contains(help, want) {
+				t.Fatalf("pane %d help missing %q: %s", pane, want, help)
+			}
+		}
+		if !strings.Contains(footer, "[o] Mail") || !strings.Contains(footer, "[y] Copy") {
+			t.Fatalf("pane %d footer missing contact actions: %s", pane, footer)
+		}
+	}
+}
 func TestNewRequiresWritableAddressbook(t *testing.T) {
 	locked := config.Source{Path: "/archive", Type: "addressbook", Readonly: true}
 	entry := contact.Contact{Path: "/archive/ada.vcf", Book: locked}

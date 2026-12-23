@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -31,6 +32,211 @@ func TestQQuitsDetailsPane(t *testing.T) {
 	}
 	if _, ok := cmd().(tea.QuitMsg); !ok {
 		t.Fatal("q in Details did not quit")
+	}
+}
+
+func keyboardContactModel(card vcard.Card, path string) *model {
+	entry := contact.Contact{Card: card, Path: path, Book: config.Source{Readonly: true}}
+	return &model{
+		mode: modeList, contacts: []contact.Contact{entry}, visible: []contact.Contact{entry},
+		styles: DefaultStyles(), mouse: &mouseState{}, width: 110, height: 40,
+	}
+}
+
+func TestKeyboardMailPickerInBothPanes(t *testing.T) {
+	card := make(vcard.Card)
+	card.SetValue(vcard.FieldFormattedName, "Ada")
+	card.AddValue(vcard.FieldEmail, "ada@example.test")
+	card.AddValue(vcard.FieldEmail, "ada@example.test")
+	card.AddValue(vcard.FieldEmail, " ")
+	card.AddValue(vcard.FieldURL, "https://example.test")
+	for _, pane := range []workspacePane{paneContacts, paneDetails} {
+		m := keyboardContactModel(card, "/private/ada.vcf")
+		m.focusedPane = pane
+		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+		if cmd != nil || m.mode != modeDetailChoices || len(m.detailChoices) != 2 ||
+			m.detailChoices[0].index != 0 || m.detailChoices[1].index != 1 {
+			t.Fatalf("pane %d mail choices = %#v, mode %d", pane, m.detailChoices, m.mode)
+		}
+		view := ansi.Strip(m.View())
+		if !strings.Contains(view, "Mail address") || !strings.Contains(view, "ada@example.test") ||
+			strings.Contains(view, "https://example.test") || strings.Contains(view, "/private/ada.vcf") {
+			t.Fatalf("pane %d mail picker shows wrong values:\n%s", pane, view)
+		}
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+		if m.detailChoiceCursor != 1 {
+			t.Fatalf("pane %d j moved to %d, want 1", pane, m.detailChoiceCursor)
+		}
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+		if m.detailChoiceCursor != 1 {
+			t.Fatalf("pane %d k/up did not wrap: %d", pane, m.detailChoiceCursor)
+		}
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+		if m.focusedPane != pane || m.mode != modeDetailChoices {
+			t.Fatalf("pane %d picker let Tab change focus", pane)
+		}
+		_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if cmd == nil || m.mode != modeList || m.focusedPane != pane ||
+			m.detailStatus.action != detailActionMail || m.detailStatus.key != vcard.FieldEmail ||
+			m.detailStatus.index != 1 || m.detailStatus.value != "ada@example.test" {
+			t.Fatalf("pane %d mail selection = %#v, mode %d", pane, m.detailStatus, m.mode)
+		}
+		for _, cancel := range []tea.KeyMsg{
+			{Type: tea.KeyEsc},
+			{Type: tea.KeyRunes, Runes: []rune{'q'}},
+		} {
+			_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+			_, cmd = m.Update(cancel)
+			if cmd != nil || m.mode != modeList || m.focusedPane != pane {
+				t.Fatalf("pane %d cancel %s left picker active", pane, cancel.String())
+			}
+		}
+	}
+}
+
+func TestKeyboardCopyPickerAndButtonFeedback(t *testing.T) {
+	card := make(vcard.Card)
+	card.SetValue(vcard.FieldFormattedName, "Ada")
+	card.AddValue(vcard.FieldEmail, "ada@example.test")
+	card.AddValue(vcard.FieldEmail, "ada@example.test")
+	card.AddValue(vcard.FieldURL, "https://example.test")
+	card.AddValue(vcard.FieldTelephone, "+1-555-0100")
+	card.AddValue(vcard.FieldAddress, ";;1 Main Street;London;;;UK")
+	m := keyboardContactModel(card, "/private/ada.vcf")
+	m.focusedPane = paneDetails
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	if cmd != nil || m.mode != modeDetailChoices || len(m.detailChoices) != 4 ||
+		m.detailChoices[0].key != vcard.FieldEmail || m.detailChoices[1].index != 1 ||
+		m.detailChoices[2].key != vcard.FieldURL || m.detailChoices[3].key != detailPathKey {
+		t.Fatalf("copy choices = %#v", m.detailChoices)
+	}
+	view := ansi.Strip(m.View())
+	if !strings.Contains(view, "Copy value") || !strings.Contains(view, "vCard file path") ||
+		strings.Contains(view, "/private/ada.vcf") || strings.Contains(view, "+1-555-0100") ||
+		strings.Contains(view, "1 Main Street") {
+		t.Fatalf("copy picker exposes path or offers unsupported fields:\n%s", view)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil || m.mode != modeList || m.detailStatus.action != detailActionCopy ||
+		m.detailStatus.key != vcard.FieldEmail || m.detailStatus.index != 1 {
+		t.Fatalf("duplicate email selection = %#v, mode %d", m.detailStatus, m.mode)
+	}
+	_, tick := m.Update(detailActionResultMsg{id: m.detailActionStatusID})
+	label, _ := m.detailActionButton(detailActionCopy, vcard.FieldEmail, 1, "ada@example.test", " Copy")
+	other, _ := m.detailActionButton(detailActionCopy, vcard.FieldEmail, 0, "ada@example.test", " Copy")
+	if tick == nil || label != " Copied" || other != " Copy" || m.message != "" {
+		t.Fatalf("copy feedback on wrong button: selected=%q other=%q message=%q", label, other, m.message)
+	}
+	_, _ = m.Update(detailActionExpiredMsg{id: m.detailActionStatusID})
+	label, _ = m.detailActionButton(detailActionCopy, vcard.FieldEmail, 1, "ada@example.test", " Copy")
+	if label != " Copy" {
+		t.Fatalf("copy feedback did not expire: %q", label)
+	}
+
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	for range 2 {
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	}
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil || m.detailStatus.key != vcard.FieldURL || m.detailStatus.value != "https://example.test" {
+		t.Fatalf("URL choice did not copy web address: %#v", m.detailStatus)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	for range 3 {
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	}
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil || m.detailStatus.key != detailPathKey || m.detailStatus.value != "/private/ada.vcf" {
+		t.Fatalf("path choice did not copy file path: %#v", m.detailStatus)
+	}
+}
+
+func TestKeyboardDirectAndMissingContactActions(t *testing.T) {
+	for _, pane := range []workspacePane{paneContacts, paneDetails} {
+		for _, test := range []struct {
+			name string
+			card vcard.Card
+			path string
+			mail bool
+			copy bool
+		}{
+			{name: "no values", card: vcard.Card{vcard.FieldTelephone: []*vcard.Field{{Value: "+1-555-0100"}}}},
+			{name: "single email", card: vcard.Card{vcard.FieldEmail: []*vcard.Field{{Value: "ada@example.test"}}}, mail: true, copy: true},
+			{name: "path only", card: make(vcard.Card), path: "/private/ada.vcf", copy: true},
+		} {
+			t.Run(fmt.Sprintf("%d/%s", pane, test.name), func(t *testing.T) {
+				for _, action := range []struct {
+					key  rune
+					want bool
+				}{{'o', test.mail}, {'y', test.copy}} {
+					m := keyboardContactModel(test.card, test.path)
+					m.focusedPane = pane
+					_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{action.key}})
+					if (cmd != nil) != action.want || m.mode != modeList || m.focusedPane != pane ||
+						m.message != "" || m.messageErr {
+						t.Fatalf("%c on %s in pane %d: command %v, mode %d, message %q",
+							action.key, test.name, pane, cmd != nil, m.mode, m.message)
+					}
+				}
+			})
+		}
+		m := &model{mode: modeList, focusedPane: pane}
+		for _, key := range []rune{'o', 'y'} {
+			_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
+			if cmd != nil || m.mode != modeList || m.message != "" {
+				t.Fatalf("%c without contact in pane %d started an action", key, pane)
+			}
+		}
+	}
+}
+
+func TestKeyboardActionsUseFocusedContactNotBatchSelection(t *testing.T) {
+	first := make(vcard.Card)
+	first.AddValue(vcard.FieldEmail, "first@example.test")
+	second := make(vcard.Card)
+	second.AddValue(vcard.FieldEmail, "second@example.test")
+	contacts := []contact.Contact{
+		{Path: "/contacts/first.vcf", Card: first},
+		{Path: "/contacts/second.vcf", Card: second},
+	}
+	for _, pane := range []workspacePane{paneContacts, paneDetails} {
+		for _, action := range []struct {
+			key  rune
+			want detailAction
+		}{{'o', detailActionMail}, {'y', detailActionCopy}} {
+			m := &model{mode: modeList, focusedPane: pane, contacts: contacts, visible: contacts,
+				cursor: 1, selected: map[string]bool{contacts[0].Path: true}}
+			_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{action.key}})
+			if action.key == 'y' {
+				if m.mode != modeDetailChoices || len(m.detailChoices) != 2 ||
+					m.detailChoices[0].value != "second@example.test" {
+					t.Fatalf("%c in pane %d chose the batch-selected contact: %#v", action.key, pane, m.detailChoices)
+				}
+			} else if cmd == nil || m.detailStatus.action != action.want ||
+				m.detailStatus.value != "second@example.test" {
+				t.Fatalf("%c in pane %d chose the wrong contact: %#v", action.key, pane, m.detailStatus)
+			}
+		}
+	}
+}
+
+func TestKeyboardChoicePickerScrolls(t *testing.T) {
+	card := make(vcard.Card)
+	for i := range 12 {
+		card.AddValue(vcard.FieldEmail, fmt.Sprintf("address%d@example.test", i))
+	}
+	m := keyboardContactModel(card, "")
+	m.height = 20
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	for range 11 {
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	}
+	view := ansi.Strip(m.View())
+	if m.detailChoiceCursor != 11 || !strings.Contains(view, "address11@example.test") ||
+		strings.Contains(view, "address0@example.test") {
+		t.Fatalf("long mail list did not scroll to focused address:\n%s", view)
 	}
 }
 

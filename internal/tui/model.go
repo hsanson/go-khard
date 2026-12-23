@@ -27,6 +27,7 @@ const (
 	modeForm
 	modeConflict
 	modeEmailMatches
+	modeDetailChoices
 )
 
 type operation int
@@ -119,6 +120,10 @@ type model struct {
 	themeMonitor                  *themeMonitor
 	detailStatus                  detailActionStatus
 	detailActionStatusID          uint64
+	detailChoices                 []detailChoice
+	detailChoiceAction            detailAction
+	detailChoiceCursor            int
+	detailChoiceOffset            int
 }
 
 func Run(store *contact.Store, cfg *config.Config) error {
@@ -292,6 +297,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateConfirm(k)
 	case modeEmailMatches:
 		return m.updateEmailMatches(k)
+	case modeDetailChoices:
+		return m.updateDetailChoices(k)
 	case modeForm:
 		return m.updateForm(k)
 	case modeConflict:
@@ -324,6 +331,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "n":
 			m.startNewContact()
+		case "o":
+			return m, m.startKeyboardDetailAction(detailActionMail)
+		case "y":
+			return m, m.startKeyboardDetailAction(detailActionCopy)
 		}
 		return m, nil
 	}
@@ -367,6 +378,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case "n":
 		m.startNewContact()
+	case "o":
+		return m, m.startKeyboardDetailAction(detailActionMail)
+	case "y":
+		return m, m.startKeyboardDetailAction(detailActionCopy)
 	case "c":
 		if m.canCopy() {
 			m.startBookOperation(opCopy)
@@ -1078,6 +1093,8 @@ func (m *model) shortcutsLegend() string {
 		return "[tab/←/→] Choose  [enter/y] Confirm  [esc/q/n/ctrl+c] Cancel  [?] Help"
 	case modeEmailMatches:
 		return "[j/k ↑/↓] Move  [tab/shift+tab] Actions  [enter/space] Apply  [esc/q/ctrl+c] Cancel  [?] Help"
+	case modeDetailChoices:
+		return "[j/k ↑/↓] Move  [enter] Select  [esc/q] Cancel"
 	case modeConflict:
 		return "[←/→] Change  [tab/↑/↓] Actions  [enter/space] Apply  [esc/q/ctrl+c] Cancel  [?] Help"
 	}
@@ -1090,13 +1107,13 @@ func (m *model) shortcutsLegend() string {
 		if c := m.current(); c != nil && !c.Book.Readonly {
 			legend += "  [enter/e] Edit"
 		}
-		return legend + newAction + "  [tab/shift+tab] Pane  [?] Help"
+		return legend + newAction + "  [o] Mail  [y] Copy  [tab/shift+tab] Pane  [?] Help"
 	}
 	legend := "[esc/q] Exit  [j/k ↑/↓] Move  [tab/shift+tab l] Details  [[/]] Addressbook  [/] Search"
 	if c := m.current(); c != nil && !c.Book.Readonly {
 		legend += "  [e] Edit"
 	}
-	legend += newAction + "  [space] Select  [?] Help"
+	legend += newAction + "  [space] Select  [o] Mail  [y] Copy  [?] Help"
 	if m.canCopy() {
 		legend += "  [c] Copy"
 	}
@@ -1152,6 +1169,12 @@ func (m *model) helpLines() []string {
 			"enter             Apply focused action",
 			"esc, q, ctrl+c    Cancel",
 		}
+	case modeDetailChoices:
+		return []string{
+			"j/k, ↑/↓          Move through values",
+			"enter             Mail or copy selected value",
+			"esc, q            Cancel",
+		}
 	case modeConflict:
 		return []string{
 			"←/→               Change conflict value",
@@ -1165,6 +1188,8 @@ func (m *model) helpLines() []string {
 			"h, ←, esc         Return to Contacts",
 			"q                 Exit",
 			"j/k, ↑/↓          Scroll contact details",
+			"o                 Mail selected contact",
+			"y                 Copy selected contact value",
 			"tab / shift-tab   Change pane",
 			"enter, e          Edit contact (writable items only)",
 			"n                 New contact (writable addressbook required)",
@@ -1173,6 +1198,8 @@ func (m *model) helpLines() []string {
 	lines := []string{
 		"esc, q, ctrl+c    Exit",
 		"j/k, ↑/↓          Next / previous contact",
+		"o                 Mail selected contact",
+		"y                 Copy selected contact value",
 		"ctrl+f/b          Page down / page up",
 		"tab / shift-tab   Change pane",
 		"l, →, enter       Focus Details",

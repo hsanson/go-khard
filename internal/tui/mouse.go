@@ -155,7 +155,7 @@ func (m *model) updateMouse(event tea.MouseEvent) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	activeDialog := m.mode == modeForm || m.mode == modeConflict ||
-		m.mode == modeBooks || m.mode == modeConfirm || m.mode == modeEmailMatches
+		m.mode == modeBooks || m.mode == modeConfirm || m.mode == modeEmailMatches || m.mode == modeDetailChoices
 	dateTarget := hit.kind >= mouseDateDay && hit.kind <= mouseDateNextYear
 	allowed := hit.kind == mouseDialogAction || dateTarget ||
 		m.mode == modeForm && hit.kind == mouseEditorRow ||
