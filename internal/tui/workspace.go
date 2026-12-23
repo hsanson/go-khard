@@ -84,16 +84,26 @@ func detailActionTarget(action detailAction, value string) (string, error) {
 }
 
 func openSystemTarget(target string) error {
+	var command *exec.Cmd
 	switch runtime.GOOS {
 	case "linux":
-		return exec.Command("xdg-open", target).Run()
+		command = exec.Command("xdg-open", target)
 	case "darwin":
-		return exec.Command("open", target).Run()
+		command = exec.Command("open", target)
 	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", target).Run()
+		command = exec.Command("rundll32", "url.dll,FileProtocolHandler", target)
 	default:
 		return fmt.Errorf("opening links is unsupported on %s", runtime.GOOS)
 	}
+	var stderr strings.Builder
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		if reason := strings.TrimSpace(stderr.String()); reason != "" {
+			return fmt.Errorf("%w: %s", err, reason)
+		}
+		return err
+	}
+	return nil
 }
 
 func expireDetailAction(id uint64) tea.Cmd {
@@ -112,6 +122,7 @@ func (m *model) currentPath() string {
 func (m *model) clearDetailAction() {
 	m.detailActionStatusID++
 	m.detailStatus = detailActionStatus{}
+	m.detailActionError = ""
 }
 
 func (m *model) startDetailAction(action detailAction, key string, index int, value string) tea.Cmd {

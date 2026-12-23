@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -218,6 +219,31 @@ func TestKeyboardActionsUseFocusedContactNotBatchSelection(t *testing.T) {
 				m.detailStatus.value != "second@example.test" {
 				t.Fatalf("%c in pane %d chose the wrong contact: %#v", action.key, pane, m.detailStatus)
 			}
+		}
+	}
+}
+
+func TestMailFailureShowsReasonInBothPanes(t *testing.T) {
+	card := make(vcard.Card)
+	card.AddValue(vcard.FieldEmail, "ada@example.test")
+	card.AddValue(vcard.FieldURL, "https://example.test")
+	for _, pane := range []workspacePane{paneContacts, paneDetails} {
+		m := keyboardContactModel(card, "/contacts/ada.vcf")
+		m.focusedPane = pane
+		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+		if cmd == nil || m.mode != modeList {
+			t.Fatalf("pane %d did not attempt to mail its only address", pane)
+		}
+		_, _ = m.Update(detailActionResultMsg{id: m.detailActionStatusID, err: errors.New("no mailto handler")})
+		if view := ansi.Strip(m.View()); !strings.Contains(view, "Mail failed: no mailto handler") {
+			t.Fatalf("pane %d hid mail launcher failure:\n%s", pane, view)
+		}
+		if m.detailStatus.action != detailActionMail || !m.detailStatus.failed {
+			t.Fatalf("pane %d lost failed Mail button: %#v", pane, m.detailStatus)
+		}
+		m.clearDetailAction()
+		if view := ansi.Strip(m.View()); strings.Contains(view, "no mailto handler") {
+			t.Fatalf("pane %d kept a stale mail error:\n%s", pane, view)
 		}
 	}
 }

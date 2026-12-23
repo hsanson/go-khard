@@ -120,6 +120,7 @@ type model struct {
 	themeMonitor                  *themeMonitor
 	detailStatus                  detailActionStatus
 	detailActionStatusID          uint64
+	detailActionError             string
 	detailChoices                 []detailChoice
 	detailChoiceAction            detailAction
 	detailChoiceCursor            int
@@ -238,6 +239,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.detailStatus.done = true
 		m.detailStatus.failed = msg.err != nil
 		if msg.err != nil {
+			switch m.detailStatus.action {
+			case detailActionMail:
+				m.detailActionError = "Mail failed: " + msg.err.Error()
+			case detailActionOpen:
+				m.detailActionError = "Open failed: " + msg.err.Error()
+			}
 			return m, nil
 		}
 		if m.detailStatus.action != detailActionCopy {
@@ -568,7 +575,15 @@ func (m *model) footerView() string {
 	if m.width > 1 {
 		legend = ansi.Wordwrap(legend, m.width-1, "")
 	}
-	return m.styles.Subtle.Render(" " + legend)
+	footer := m.styles.Subtle.Render(" " + legend)
+	if m.detailActionError != "" && m.mode == modeList {
+		reason := m.detailActionError
+		if m.width > 1 {
+			reason = ansi.Wordwrap(reason, m.width-1, "")
+		}
+		footer = lipgloss.JoinVertical(lipgloss.Left, m.styles.Error.Render(" "+reason), footer)
+	}
+	return footer
 }
 
 func (m *model) View() string {
