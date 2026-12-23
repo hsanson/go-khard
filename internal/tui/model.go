@@ -1122,13 +1122,13 @@ func (m *model) shortcutsLegend() string {
 		if c := m.current(); c != nil && !c.Book.Readonly {
 			legend += "  [enter/e] Edit"
 		}
-		return legend + newAction + "  [o] Mail  [y] Copy  [tab/shift+tab] Pane  [?] Help"
+		return legend + newAction + "  [o] Open  [y] Copy  [tab/shift+tab] Pane  [?] Help"
 	}
 	legend := "[esc/q] Exit  [j/k ↑/↓] Move  [tab/shift+tab l] Details  [[/]] Addressbook  [/] Search"
 	if c := m.current(); c != nil && !c.Book.Readonly {
 		legend += "  [e] Edit"
 	}
-	legend += newAction + "  [space] Select  [o] Mail  [y] Copy  [?] Help"
+	legend += newAction + "  [space] Select  [o] Open  [y] Copy  [?] Help"
 	if m.canCopy() {
 		legend += "  [c] Copy"
 	}
@@ -1187,7 +1187,7 @@ func (m *model) helpLines() []string {
 	case modeDetailChoices:
 		return []string{
 			"j/k, ↑/↓          Move through values",
-			"enter             Mail or copy selected value",
+			"enter             Open or copy selected value",
 			"esc, q            Cancel",
 		}
 	case modeConflict:
@@ -1203,7 +1203,7 @@ func (m *model) helpLines() []string {
 			"h, ←, esc         Return to Contacts",
 			"q                 Exit",
 			"j/k, ↑/↓          Scroll contact details",
-			"o                 Mail selected contact",
+			"o                 Open contact email or web page",
 			"y                 Copy selected contact value",
 			"tab / shift-tab   Change pane",
 			"enter, e          Edit contact (writable items only)",
@@ -1213,7 +1213,7 @@ func (m *model) helpLines() []string {
 	lines := []string{
 		"esc, q, ctrl+c    Exit",
 		"j/k, ↑/↓          Next / previous contact",
-		"o                 Mail selected contact",
+		"o                 Open contact email or web page",
 		"y                 Copy selected contact value",
 		"ctrl+f/b          Page down / page up",
 		"tab / shift-tab   Change pane",

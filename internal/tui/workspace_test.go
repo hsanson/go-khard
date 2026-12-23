@@ -303,12 +303,12 @@ func TestKeyboardContactActionHelp(t *testing.T) {
 		m.focusedPane = pane
 		help := strings.Join(m.helpLines(), "\n")
 		footer := m.shortcutsLegend()
-		for _, want := range []string{"Mail selected contact", "Copy selected contact value"} {
+		for _, want := range []string{"Open contact email or web page", "Copy selected contact value"} {
 			if !strings.Contains(help, want) {
 				t.Fatalf("pane %d help missing %q: %s", pane, want, help)
 			}
 		}
-		if !strings.Contains(footer, "[o] Mail") || !strings.Contains(footer, "[y] Copy") {
+		if !strings.Contains(footer, "[o] Open") || !strings.Contains(footer, "[y] Copy") {
 			t.Fatalf("pane %d footer missing contact actions: %s", pane, footer)
 		}
 	}

@@ -44,7 +44,7 @@ func keyboardContactModel(card vcard.Card, path string) *model {
 	}
 }
 
-func TestKeyboardMailPickerInBothPanes(t *testing.T) {
+func TestKeyboardOpenPickerInBothPanes(t *testing.T) {
 	card := make(vcard.Card)
 	card.SetValue(vcard.FieldFormattedName, "Ada")
 	card.AddValue(vcard.FieldEmail, "ada@example.test")
@@ -55,14 +55,16 @@ func TestKeyboardMailPickerInBothPanes(t *testing.T) {
 		m := keyboardContactModel(card, "/private/ada.vcf")
 		m.focusedPane = pane
 		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
-		if cmd != nil || m.mode != modeDetailChoices || len(m.detailChoices) != 2 ||
-			m.detailChoices[0].index != 0 || m.detailChoices[1].index != 1 {
-			t.Fatalf("pane %d mail choices = %#v, mode %d", pane, m.detailChoices, m.mode)
+		if cmd != nil || m.mode != modeDetailChoices || len(m.detailChoices) != 3 ||
+			m.detailChoices[0].index != 0 || m.detailChoices[0].action != detailActionMail ||
+			m.detailChoices[1].index != 1 || m.detailChoices[1].action != detailActionMail ||
+			m.detailChoices[2].key != vcard.FieldURL || m.detailChoices[2].action != detailActionOpen {
+			t.Fatalf("pane %d open choices = %#v, mode %d", pane, m.detailChoices, m.mode)
 		}
 		view := ansi.Strip(m.View())
-		if !strings.Contains(view, "Mail address") || !strings.Contains(view, "ada@example.test") ||
-			strings.Contains(view, "https://example.test") || strings.Contains(view, "/private/ada.vcf") {
-			t.Fatalf("pane %d mail picker shows wrong values:\n%s", pane, view)
+		if !strings.Contains(view, "Open link") || !strings.Contains(view, "ada@example.test") ||
+			!strings.Contains(view, "https://example.test") || strings.Contains(view, "/private/ada.vcf") {
+			t.Fatalf("pane %d open picker shows wrong values:\n%s", pane, view)
 		}
 		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
 		if m.detailChoiceCursor != 1 {
@@ -70,9 +72,11 @@ func TestKeyboardMailPickerInBothPanes(t *testing.T) {
 		}
 		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
 		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
-		if m.detailChoiceCursor != 1 {
+		if m.detailChoiceCursor != 2 {
 			t.Fatalf("pane %d k/up did not wrap: %d", pane, m.detailChoiceCursor)
 		}
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
 		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
 		if m.focusedPane != pane || m.mode != modeDetailChoices {
 			t.Fatalf("pane %d picker let Tab change focus", pane)
@@ -92,6 +96,38 @@ func TestKeyboardMailPickerInBothPanes(t *testing.T) {
 			if cmd != nil || m.mode != modeList || m.focusedPane != pane {
 				t.Fatalf("pane %d cancel %s left picker active", pane, cancel.String())
 			}
+		}
+	}
+}
+
+func TestKeyboardOpenEmailAndWebpagePicker(t *testing.T) {
+	card := make(vcard.Card)
+	card.SetValue(vcard.FieldFormattedName, "Ada")
+	card.AddValue(vcard.FieldEmail, "ada@example.test")
+	card.AddValue(vcard.FieldURL, "https://example.test")
+	for _, pane := range []workspacePane{paneContacts, paneDetails} {
+		m := keyboardContactModel(card, "/private/ada.vcf")
+		m.focusedPane = pane
+		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+		if cmd != nil || m.mode != modeDetailChoices || len(m.detailChoices) != 2 {
+			t.Fatalf("pane %d did not offer both links: %#v", pane, m.detailChoices)
+		}
+		view := ansi.Strip(m.View())
+		if !strings.Contains(view, "ada@example.test") || !strings.Contains(view, "https://example.test") ||
+			strings.Contains(view, "/private/ada.vcf") {
+			t.Fatalf("pane %d link picker content:\n%s", pane, view)
+		}
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+		_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if cmd == nil || m.mode != modeList || m.detailStatus.action != detailActionOpen ||
+			m.detailStatus.key != vcard.FieldURL || m.detailStatus.value != "https://example.test" {
+			t.Fatalf("pane %d webpage selection = %#v, mode %d", pane, m.detailStatus, m.mode)
+		}
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+		_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if cmd == nil || m.detailStatus.action != detailActionMail ||
+			m.detailStatus.key != vcard.FieldEmail || m.detailStatus.value != "ada@example.test" {
+			t.Fatalf("pane %d email selection = %#v", pane, m.detailStatus)
 		}
 	}
 }
@@ -157,26 +193,31 @@ func TestKeyboardCopyPickerAndButtonFeedback(t *testing.T) {
 func TestKeyboardDirectAndMissingContactActions(t *testing.T) {
 	for _, pane := range []workspacePane{paneContacts, paneDetails} {
 		for _, test := range []struct {
-			name string
-			card vcard.Card
-			path string
-			mail bool
-			copy bool
+			name       string
+			card       vcard.Card
+			path       string
+			open       bool
+			copy       bool
+			openAction detailAction
 		}{
 			{name: "no values", card: vcard.Card{vcard.FieldTelephone: []*vcard.Field{{Value: "+1-555-0100"}}}},
-			{name: "single email", card: vcard.Card{vcard.FieldEmail: []*vcard.Field{{Value: "ada@example.test"}}}, mail: true, copy: true},
+			{name: "single email", card: vcard.Card{vcard.FieldEmail: []*vcard.Field{{Value: "ada@example.test"}}},
+				open: true, copy: true, openAction: detailActionMail},
+			{name: "single web page", card: vcard.Card{vcard.FieldURL: []*vcard.Field{{Value: "https://example.test"}}},
+				open: true, copy: true, openAction: detailActionOpen},
 			{name: "path only", card: make(vcard.Card), path: "/private/ada.vcf", copy: true},
 		} {
 			t.Run(fmt.Sprintf("%d/%s", pane, test.name), func(t *testing.T) {
 				for _, action := range []struct {
 					key  rune
 					want bool
-				}{{'o', test.mail}, {'y', test.copy}} {
+				}{{'o', test.open}, {'y', test.copy}} {
 					m := keyboardContactModel(test.card, test.path)
 					m.focusedPane = pane
 					_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{action.key}})
 					if (cmd != nil) != action.want || m.mode != modeList || m.focusedPane != pane ||
-						m.message != "" || m.messageErr {
+						m.message != "" || m.messageErr ||
+						action.key == 'o' && action.want && m.detailStatus.action != test.openAction {
 						t.Fatalf("%c on %s in pane %d: command %v, mode %d, message %q",
 							action.key, test.name, pane, cmd != nil, m.mode, m.message)
 					}
@@ -231,8 +272,12 @@ func TestMailFailureShowsReasonInBothPanes(t *testing.T) {
 		m := keyboardContactModel(card, "/contacts/ada.vcf")
 		m.focusedPane = pane
 		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
-		if cmd == nil || m.mode != modeList {
-			t.Fatalf("pane %d did not attempt to mail its only address", pane)
+		if cmd != nil || m.mode != modeDetailChoices {
+			t.Fatalf("pane %d did not offer email and web page", pane)
+		}
+		_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if cmd == nil || m.detailStatus.action != detailActionMail {
+			t.Fatalf("pane %d did not attempt to mail the selected address", pane)
 		}
 		_, _ = m.Update(detailActionResultMsg{id: m.detailActionStatusID, err: errors.New("no mailto handler")})
 		if view := ansi.Strip(m.View()); !strings.Contains(view, "Mail failed: no mailto handler") {

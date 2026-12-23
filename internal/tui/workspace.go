@@ -134,9 +134,10 @@ func (m *model) startDetailAction(action detailAction, key string, index int, va
 type detailChoice struct {
 	label, key, value string
 	index             int
+	action            detailAction
 }
 
-func (m *model) startKeyboardDetailAction(action detailAction) tea.Cmd {
+func (m *model) startKeyboardDetailAction(requested detailAction) tea.Cmd {
 	current := m.current()
 	if current == nil {
 		return nil
@@ -146,32 +147,36 @@ func (m *model) startKeyboardDetailAction(action detailAction) tea.Cmd {
 		if strings.TrimSpace(field.Value) != "" {
 			choices = append(choices, detailChoice{
 				label: detailLabel("Email", field) + ": " + field.Value,
-				key:   vcard.FieldEmail, index: i, value: field.Value,
+				key:   vcard.FieldEmail, index: i, value: field.Value, action: requested,
 			})
 		}
 	}
-	if action == detailActionCopy {
-		for i, field := range current.Card[vcard.FieldURL] {
-			if strings.TrimSpace(field.Value) != "" {
-				choices = append(choices, detailChoice{
-					label: indexedLabel("Webpage", field, i) + ": " + field.Value,
-					key:   vcard.FieldURL, index: i, value: field.Value,
-				})
-			}
+	urlAction := detailActionOpen
+	if requested == detailActionCopy {
+		urlAction = detailActionCopy
+	}
+	for i, field := range current.Card[vcard.FieldURL] {
+		if strings.TrimSpace(field.Value) != "" {
+			choices = append(choices, detailChoice{
+				label: indexedLabel("Webpage", field, i) + ": " + field.Value,
+				key:   vcard.FieldURL, index: i, value: field.Value, action: urlAction,
+			})
 		}
-		if current.Path != "" {
-			choices = append(choices, detailChoice{label: "vCard file path", key: detailPathKey, value: current.Path})
-		}
+	}
+	if requested == detailActionCopy && current.Path != "" {
+		choices = append(choices, detailChoice{
+			label: "vCard file path", key: detailPathKey, value: current.Path, action: detailActionCopy,
+		})
 	}
 	switch len(choices) {
 	case 0:
 		return nil
 	case 1:
 		choice := choices[0]
-		return m.startDetailAction(action, choice.key, choice.index, choice.value)
+		return m.startDetailAction(choice.action, choice.key, choice.index, choice.value)
 	default:
 		m.detailChoices = choices
-		m.detailChoiceAction = action
+		m.detailChoiceAction = requested
 		m.detailChoiceCursor = 0
 		m.detailChoiceOffset = 0
 		m.mode = modeDetailChoices
@@ -192,7 +197,7 @@ func (m *model) updateDetailChoices(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		choice := m.detailChoices[m.detailChoiceCursor]
 		m.mode = modeList
 		m.detailChoices = nil
-		return m, m.startDetailAction(m.detailChoiceAction, choice.key, choice.index, choice.value)
+		return m, m.startDetailAction(choice.action, choice.key, choice.index, choice.value)
 	}
 	return m, nil
 }
@@ -212,7 +217,7 @@ func (m *model) detailChoicesView() string {
 	width := dialogBodyWidth(m.width)
 	visible := max(1, min(8, m.mainHeight()-8))
 	start := max(min(m.detailChoiceOffset, m.detailChoiceCursor), m.detailChoiceCursor-visible+1)
-	title := "Mail address"
+	title := "Open link"
 	if m.detailChoiceAction == detailActionCopy {
 		title = "Copy value"
 	}
