@@ -27,6 +27,7 @@ const (
 	modeForm
 	modeConflict
 	modeEmailMatches
+	modeDetailChoices
 )
 
 type operation int
@@ -119,6 +120,11 @@ type model struct {
 	themeMonitor                  *themeMonitor
 	detailStatus                  detailActionStatus
 	detailActionStatusID          uint64
+	detailActionError             string
+	detailChoices                 []detailChoice
+	detailChoiceAction            detailAction
+	detailChoiceCursor            int
+	detailChoiceOffset            int
 }
 
 func Run(store *contact.Store, cfg *config.Config) error {
@@ -233,6 +239,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.detailStatus.done = true
 		m.detailStatus.failed = msg.err != nil
 		if msg.err != nil {
+			switch m.detailStatus.action {
+			case detailActionMail:
+				m.detailActionError = "Mail failed: " + msg.err.Error()
+			case detailActionOpen:
+				m.detailActionError = "Open failed: " + msg.err.Error()
+			}
 			return m, nil
 		}
 		if m.detailStatus.action != detailActionCopy {
@@ -292,6 +304,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateConfirm(k)
 	case modeEmailMatches:
 		return m.updateEmailMatches(k)
+	case modeDetailChoices:
+		return m.updateDetailChoices(k)
 	case modeForm:
 		return m.updateForm(k)
 	case modeConflict:
@@ -324,6 +338,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "n":
 			m.startNewContact()
+		case "o":
+			return m, m.startKeyboardDetailAction(detailActionMail)
+		case "y":
+			return m, m.startKeyboardDetailAction(detailActionCopy)
 		}
 		return m, nil
 	}
@@ -367,6 +385,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case "n":
 		m.startNewContact()
+	case "o":
+		return m, m.startKeyboardDetailAction(detailActionMail)
+	case "y":
+		return m, m.startKeyboardDetailAction(detailActionCopy)
 	case "c":
 		if m.canCopy() {
 			m.startBookOperation(opCopy)
@@ -553,7 +575,15 @@ func (m *model) footerView() string {
 	if m.width > 1 {
 		legend = ansi.Wordwrap(legend, m.width-1, "")
 	}
-	return m.styles.Subtle.Render(" " + legend)
+	footer := m.styles.Subtle.Render(" " + legend)
+	if m.detailActionError != "" && m.mode == modeList {
+		reason := m.detailActionError
+		if m.width > 1 {
+			reason = ansi.Wordwrap(reason, m.width-1, "")
+		}
+		footer = lipgloss.JoinVertical(lipgloss.Left, m.styles.Error.Render(" "+reason), footer)
+	}
+	return footer
 }
 
 func (m *model) View() string {
@@ -1078,6 +1108,8 @@ func (m *model) shortcutsLegend() string {
 		return "[tab/←/→] Choose  [enter/y] Confirm  [esc/q/n/ctrl+c] Cancel  [?] Help"
 	case modeEmailMatches:
 		return "[j/k ↑/↓] Move  [tab/shift+tab] Actions  [enter/space] Apply  [esc/q/ctrl+c] Cancel  [?] Help"
+	case modeDetailChoices:
+		return "[j/k ↑/↓] Move  [enter] Select  [esc/q] Cancel"
 	case modeConflict:
 		return "[←/→] Change  [tab/↑/↓] Actions  [enter/space] Apply  [esc/q/ctrl+c] Cancel  [?] Help"
 	}
@@ -1090,13 +1122,13 @@ func (m *model) shortcutsLegend() string {
 		if c := m.current(); c != nil && !c.Book.Readonly {
 			legend += "  [enter/e] Edit"
 		}
-		return legend + newAction + "  [tab/shift+tab] Pane  [?] Help"
+		return legend + newAction + "  [o] Open  [y] Copy  [tab/shift+tab] Pane  [?] Help"
 	}
 	legend := "[esc/q] Exit  [j/k ↑/↓] Move  [tab/shift+tab l] Details  [[/]] Addressbook  [/] Search"
 	if c := m.current(); c != nil && !c.Book.Readonly {
 		legend += "  [e] Edit"
 	}
-	legend += newAction + "  [space] Select  [?] Help"
+	legend += newAction + "  [space] Select  [o] Open  [y] Copy  [?] Help"
 	if m.canCopy() {
 		legend += "  [c] Copy"
 	}
@@ -1152,6 +1184,12 @@ func (m *model) helpLines() []string {
 			"enter             Apply focused action",
 			"esc, q, ctrl+c    Cancel",
 		}
+	case modeDetailChoices:
+		return []string{
+			"j/k, ↑/↓          Move through values",
+			"enter             Open or copy selected value",
+			"esc, q            Cancel",
+		}
 	case modeConflict:
 		return []string{
 			"←/→               Change conflict value",
@@ -1165,6 +1203,8 @@ func (m *model) helpLines() []string {
 			"h, ←, esc         Return to Contacts",
 			"q                 Exit",
 			"j/k, ↑/↓          Scroll contact details",
+			"o                 Open contact email or web page",
+			"y                 Copy selected contact value",
 			"tab / shift-tab   Change pane",
 			"enter, e          Edit contact (writable items only)",
 			"n                 New contact (writable addressbook required)",
@@ -1173,6 +1213,8 @@ func (m *model) helpLines() []string {
 	lines := []string{
 		"esc, q, ctrl+c    Exit",
 		"j/k, ↑/↓          Next / previous contact",
+		"o                 Open contact email or web page",
+		"y                 Copy selected contact value",
 		"ctrl+f/b          Page down / page up",
 		"tab / shift-tab   Change pane",
 		"l, →, enter       Focus Details",

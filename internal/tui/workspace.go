@@ -84,16 +84,26 @@ func detailActionTarget(action detailAction, value string) (string, error) {
 }
 
 func openSystemTarget(target string) error {
+	var command *exec.Cmd
 	switch runtime.GOOS {
 	case "linux":
-		return exec.Command("xdg-open", target).Run()
+		command = exec.Command("xdg-open", target)
 	case "darwin":
-		return exec.Command("open", target).Run()
+		command = exec.Command("open", target)
 	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", target).Run()
+		command = exec.Command("rundll32", "url.dll,FileProtocolHandler", target)
 	default:
 		return fmt.Errorf("opening links is unsupported on %s", runtime.GOOS)
 	}
+	var stderr strings.Builder
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		if reason := strings.TrimSpace(stderr.String()); reason != "" {
+			return fmt.Errorf("%w: %s", err, reason)
+		}
+		return err
+	}
+	return nil
 }
 
 func expireDetailAction(id uint64) tea.Cmd {
@@ -112,12 +122,118 @@ func (m *model) currentPath() string {
 func (m *model) clearDetailAction() {
 	m.detailActionStatusID++
 	m.detailStatus = detailActionStatus{}
+	m.detailActionError = ""
 }
 
 func (m *model) startDetailAction(action detailAction, key string, index int, value string) tea.Cmd {
 	m.clearDetailAction()
 	m.detailStatus = detailActionStatus{action: action, key: key, index: index, value: value}
 	return runDetailAction(action, value, m.detailActionStatusID)
+}
+
+type detailChoice struct {
+	label, key, value string
+	index             int
+	action            detailAction
+}
+
+func (m *model) startKeyboardDetailAction(requested detailAction) tea.Cmd {
+	current := m.current()
+	if current == nil {
+		return nil
+	}
+	var choices []detailChoice
+	for i, field := range current.Card[vcard.FieldEmail] {
+		if strings.TrimSpace(field.Value) != "" {
+			choices = append(choices, detailChoice{
+				label: detailLabel("Email", field) + ": " + field.Value,
+				key:   vcard.FieldEmail, index: i, value: field.Value, action: requested,
+			})
+		}
+	}
+	urlAction := detailActionOpen
+	if requested == detailActionCopy {
+		urlAction = detailActionCopy
+	}
+	for i, field := range current.Card[vcard.FieldURL] {
+		if strings.TrimSpace(field.Value) != "" {
+			choices = append(choices, detailChoice{
+				label: indexedLabel("Webpage", field, i) + ": " + field.Value,
+				key:   vcard.FieldURL, index: i, value: field.Value, action: urlAction,
+			})
+		}
+	}
+	if requested == detailActionCopy && current.Path != "" {
+		choices = append(choices, detailChoice{
+			label: "vCard file path", key: detailPathKey, value: current.Path, action: detailActionCopy,
+		})
+	}
+	switch len(choices) {
+	case 0:
+		return nil
+	case 1:
+		choice := choices[0]
+		return m.startDetailAction(choice.action, choice.key, choice.index, choice.value)
+	default:
+		m.detailChoices = choices
+		m.detailChoiceAction = requested
+		m.detailChoiceCursor = 0
+		m.detailChoiceOffset = 0
+		m.mode = modeDetailChoices
+		return nil
+	}
+}
+
+func (m *model) updateDetailChoices(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch k.String() {
+	case "esc", "q", "ctrl+c":
+		m.mode = modeList
+		m.detailChoices = nil
+	case "j", "down":
+		m.moveDetailChoice(1)
+	case "k", "up":
+		m.moveDetailChoice(-1)
+	case "enter":
+		choice := m.detailChoices[m.detailChoiceCursor]
+		m.mode = modeList
+		m.detailChoices = nil
+		return m, m.startDetailAction(choice.action, choice.key, choice.index, choice.value)
+	}
+	return m, nil
+}
+
+func (m *model) moveDetailChoice(delta int) {
+	m.detailChoiceCursor = (m.detailChoiceCursor + delta + len(m.detailChoices)) % len(m.detailChoices)
+	visible := max(1, min(8, m.mainHeight()-8))
+	if m.detailChoiceCursor < m.detailChoiceOffset {
+		m.detailChoiceOffset = m.detailChoiceCursor
+	}
+	if m.detailChoiceCursor >= m.detailChoiceOffset+visible {
+		m.detailChoiceOffset = m.detailChoiceCursor - visible + 1
+	}
+}
+
+func (m *model) detailChoicesView() string {
+	width := dialogBodyWidth(m.width)
+	visible := max(1, min(8, m.mainHeight()-8))
+	start := max(min(m.detailChoiceOffset, m.detailChoiceCursor), m.detailChoiceCursor-visible+1)
+	title := "Open link"
+	if m.detailChoiceAction == detailActionCopy {
+		title = "Copy value"
+	}
+	lines := []string{m.styles.PanelTitle.Render(title), ""}
+	for i := start; i < len(m.detailChoices) && i < start+visible; i++ {
+		prefix := "  "
+		if i == m.detailChoiceCursor {
+			prefix = "› "
+		}
+		line := clip(prefix+m.detailChoices[i].label, width)
+		if i == m.detailChoiceCursor {
+			line = m.styles.SelectedRow.Render(line)
+		}
+		lines = append(lines, line)
+	}
+	return m.centerDialog(strings.Join(lines, "\n"), nil)
 }
 
 func (m *model) resetDetailState() {
@@ -255,6 +371,8 @@ func (m *model) renderRightPane(width, height, x, y int) string {
 		content = m.renderSized(innerWidth, innerHeight, contentX, contentY, m.confirmView)
 	case modeConflict:
 		content = m.renderSized(innerWidth, innerHeight, contentX, contentY, m.conflictView)
+	case modeDetailChoices:
+		content = m.renderSized(innerWidth, innerHeight, contentX, contentY, m.detailChoicesView)
 	default:
 		content = m.contactDetailsView(innerWidth, innerHeight, contentX, contentY)
 	}

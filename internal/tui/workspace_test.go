@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -125,6 +126,23 @@ func TestContactDetailsLoadLegacyVCardTypes(t *testing.T) {
 	}
 	if !strings.Contains(emailLine, "TYPE=") || !strings.Contains(emailLine, "INTERNET") || !strings.Contains(emailLine, "HOME") {
 		t.Fatalf("saved legacy email does not use explicit TYPE parameters: %q", emailLine)
+	}
+}
+
+func TestMailLauncherIncludesFailureReason(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("xdg-open is Linux-specific")
+	}
+	dir := t.TempDir()
+	opener := filepath.Join(dir, "xdg-open")
+	if err := os.WriteFile(opener, []byte("#!/bin/sh\nprintf 'no mailto handler\\n' >&2\nexit 7\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	err := openSystemTarget("mailto:ada@example.test")
+	if err == nil || !strings.Contains(err.Error(), "exit status 7") ||
+		!strings.Contains(err.Error(), "no mailto handler") {
+		t.Fatalf("mail opener error = %v, want exit status and handler reason", err)
 	}
 }
 
@@ -279,6 +297,22 @@ func TestReadonlyContactFooterAndHelp(t *testing.T) {
 	}
 }
 
+func TestKeyboardContactActionHelp(t *testing.T) {
+	m := keyboardContactModel(make(vcard.Card), "")
+	for _, pane := range []workspacePane{paneContacts, paneDetails} {
+		m.focusedPane = pane
+		help := strings.Join(m.helpLines(), "\n")
+		footer := m.shortcutsLegend()
+		for _, want := range []string{"Open contact email or web page", "Copy selected contact value"} {
+			if !strings.Contains(help, want) {
+				t.Fatalf("pane %d help missing %q: %s", pane, want, help)
+			}
+		}
+		if !strings.Contains(footer, "[o] Open") || !strings.Contains(footer, "[y] Copy") {
+			t.Fatalf("pane %d footer missing contact actions: %s", pane, footer)
+		}
+	}
+}
 func TestNewRequiresWritableAddressbook(t *testing.T) {
 	locked := config.Source{Path: "/archive", Type: "addressbook", Readonly: true}
 	entry := contact.Contact{Path: "/archive/ada.vcf", Book: locked}
@@ -294,6 +328,32 @@ func TestNewRequiresWritableAddressbook(t *testing.T) {
 			t.Fatalf("pane %d opened unavailable New: mode=%v message=%q", pane, m.mode, m.message)
 		}
 	}
+}
+
+func TestMouseMailFailureShowsReason(t *testing.T) {
+	card := make(vcard.Card)
+	card.AddValue(vcard.FieldEmail, "ada@example.test")
+	entry := contact.Contact{Card: card, Path: "/contacts/ada.vcf"}
+	m := &model{mode: modeList, visible: []contact.Contact{entry}, contacts: []contact.Contact{entry},
+		styles: DefaultStyles(), mouse: &mouseState{}, width: 110, height: 40}
+	_ = m.View()
+	for _, hit := range m.mouse.hits {
+		if hit.kind != mouseDetailMail {
+			continue
+		}
+		_, cmd := m.Update(tea.MouseMsg(tea.MouseEvent{
+			X: hit.rect.x, Y: hit.rect.y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft,
+		}))
+		if cmd == nil {
+			t.Fatal("Mail click did not start the launcher")
+		}
+		_, _ = m.Update(detailActionResultMsg{id: m.detailActionStatusID, err: errors.New("no mailto handler")})
+		if view := ansi.Strip(m.View()); !strings.Contains(view, "Mail failed: no mailto handler") {
+			t.Fatalf("Mail click hid the launcher error:\n%s", view)
+		}
+		return
+	}
+	t.Fatal("no Mail button in contact Details")
 }
 
 func TestDetailActionFeedback(t *testing.T) {
