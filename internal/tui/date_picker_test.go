@@ -72,6 +72,76 @@ func TestContactDatePickerNavigatesMonthsAndYears(t *testing.T) {
 	}
 }
 
+func TestCalendarEnterAppliesTodayToBlankSpecialDates(t *testing.T) {
+	for _, key := range []string{vcard.FieldBirthday, vcard.FieldAnniversary, "DEATHDATE"} {
+		t.Run(key, func(t *testing.T) {
+			card := make(vcard.Card)
+			m := &model{mode: modeForm, width: 100, height: 40, form: formState{card: card}}
+			rows := m.editorRows()
+			for i, row := range rows {
+				if row.key == key {
+					m.form.cursor = i
+					break
+				}
+			}
+			_ = m.openEditorPopup(rows)
+			if m.form.datePicker == nil {
+				t.Fatalf("%s picker did not open", key)
+			}
+			want := m.form.datePicker.cursor.Format("2006-01-02")
+			_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			if got := card.Value(key); got != want {
+				t.Fatalf("Enter saved %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestCalendarEnterPreservesExistingValuesAndCancel(t *testing.T) {
+	card := make(vcard.Card)
+	m := &model{mode: modeForm, width: 100, height: 40, form: formState{card: card}}
+	open := func() {
+		rows := m.editorRows()
+		for i, row := range rows {
+			if row.key == vcard.FieldAnniversary {
+				m.form.cursor = i
+				_ = m.openEditorPopup(rows)
+				if m.form.datePicker == nil {
+					t.Fatal("Anniversary picker did not open")
+				}
+				return
+			}
+		}
+		t.Fatal("missing Anniversary row")
+	}
+	open()
+	m.form.datePicker.selectDate(time.Date(2025, time.January, 19, 0, 0, 0, 0, time.UTC))
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if _, exists := card[vcard.FieldAnniversary]; exists {
+		t.Fatal("Cancel saved an Anniversary")
+	}
+	open()
+	m.form.dialogFocus = dialogFocusDelete
+	_, _ = m.activateEditorDialog()
+	if _, exists := card[vcard.FieldAnniversary]; exists {
+		t.Fatal("Clear saved the highlighted date")
+	}
+	for _, value := range []string{"--01-19", "text=unknown"} {
+		card.SetValue(vcard.FieldAnniversary, value)
+		open()
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if got := card.Value(vcard.FieldAnniversary); got != value {
+			t.Fatalf("Enter changed existing %q to %q", value, got)
+		}
+	}
+	open()
+	m.form.datePicker.selectDate(time.Date(2025, time.January, 20, 0, 0, 0, 0, time.UTC))
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if got := card.Value(vcard.FieldAnniversary); got != "2025-01-20" {
+		t.Fatalf("selected replacement date = %q", got)
+	}
+}
+
 func TestBirthdayUsesCalendarAndAppliesSelectedDate(t *testing.T) {
 	m := &model{mode: modeForm, width: 100, height: 40, form: formState{card: make(vcard.Card)}}
 	rows := m.editorRows()

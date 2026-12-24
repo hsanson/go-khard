@@ -342,7 +342,11 @@ func (m *model) completeEditorDialog() {
 
 func (m *model) submitEditorDialog() {
 	if m.form.datePicker != nil {
-		setScalar(m.form.card, m.form.activeRow.key, m.form.datePicker.value())
+		picker := m.form.datePicker
+		if picker.original == "" && !picker.selected && !picker.cleared {
+			picker.selectDate(picker.cursor)
+		}
+		setScalar(m.form.card, m.form.activeRow.key, picker.value())
 		m.form.datePicker = nil
 		m.form.dialogFocus = dialogFocusControl
 		return
